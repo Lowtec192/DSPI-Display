@@ -1,0 +1,2220 @@
+// DSPi_Bedienteil.ino - Bedienteil fuer die DSPi-Soundkarte mit LilyGO T-Display S3
+//
+// Hauptanzeige
+//   Encoder drehen      : Lautstaerke (1 dB pro Raste, schnell drehen = 3 dB)
+//   Encoder kurz        : Mute an/aus (sanft ein-/ausgeblendet)
+//   Encoder lang (0,6 s): Menue oeffnen
+//   Taste GPIO14 / GPIO0: naechstes / vorheriges belegtes Preset
+//   Im Standby weckt die erste Bedienung nur das Display.
+// Menue
+//   Encoder drehen      : Eintrag waehlen bzw. Wert aendern
+//   Encoder kurz        : Schalter umschalten / Untermenue oeffnen / Wert bearbeiten / OK
+//   Encoder lang, GPIO0 : zurueck bzw. Bearbeitung abbrechen
+//   Nach 15 s ohne Bedienung zurueck zur Hauptanzeige (nicht solange der Testton laeuft)
+//
+// Netzwerk (nur wenn in config.h ein WLAN eingetragen ist)
+//   Web-Oberflaeche : http://<DEVICE_NAME>.local  bzw. IP-Adresse (Menue > Status)
+//   MQTT            : <MQTT_BASE>/volume, /mute, /preset ...; Befehle an <MQTT_BASE>/set/...
+//   OTA-Update      : Arduino-IDE > Werkzeuge > Port > Netzwerk-Port <DEVICE_NAME>
+//
+// Board: "ESP32S3 Dev Module", USB CDC On Boot: Enabled, Flash 16MB, PSRAM: OPI PSRAM
+// Bibliotheken: LovyanGFX, PubSubClient (beide im Bibliotheksverwalter)
+
+#include "config.h"
+#include "LGFX_TDisplayS3.h"
+#include <Preferences.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <DNSServer.h>
+#include <ArduinoOTA.h>
+#include <PubSubClient.h>
+#include <time.h>
+#include "DSPiLink.h"
+#include "UiTypes.h"
+#include "WebPage.h"
+
+// ---------------- Pins und Konstanten -------------------------------------
+constexpr int PIN_UART_TX = 17;   // -> DSPi RX (RP2350 GP5)
+constexpr int PIN_UART_RX = 18;   // <- DSPi TX (RP2350 GP4)
+constexpr uint32_t DSPI_BAUD = 115200;
+
+constexpr int PIN_ENC_A  = 1;
+constexpr int PIN_ENC_B  = 2;
+constexpr int PIN_ENC_SW = 3;
+constexpr int PIN_KEY_NEXT = 14;  // rechte Taste am T-Display
+constexpr int PIN_KEY_PREV = 0;   // BOOT-Taste
+constexpr int PIN_LCD_POWER = 15;
+constexpr int PIN_LCD_BL    = 38;
+
+constexpr uint32_t METER_POLL_MS  = 40;    // Pegel ~25x pro Sekunde
+constexpr uint32_t STATE_POLL_MS  = 500;   // Lautstaerke/Mute/Preset
+constexpr uint32_t SOURCE_POLL_MS = 1000;  // Quelle/Samplerate
+constexpr uint32_t MENU_TIMEOUT_MS = 15000;
+constexpr float METER_FLOOR_DB = -48.0f;   // unteres Ende der Pegelanzeige
+constexpr float METER_DECAY_DBS = 30.0f;   // Abfall in dB pro Sekunde
+constexpr uint32_t PEAK_HOLD_MS = 1500;
+constexpr uint32_t CLIP_SHOW_MS = 1500;    // so lange blinkt der rote Rand
+constexpr uint16_t CLIP_LEVEL = 32700;     // Q15-Spitzenwert, ab dem als Clip gewertet wird
+constexpr float SOFT_MUTE_RANGE_DB = 30.0f;
+constexpr int   SOFT_MUTE_STEPS = 8;       // 8 Schritte a ~40 ms = ~0,3 s Rampe
+constexpr uint32_t SLEEP_FADE_MS = 20000;  // Ausblenden am Ende des Sleep-Timers
+constexpr float SLEEP_FADE_DB = 40.0f;
+
+#if USE_MASTER_VOLUME
+constexpr uint8_t REQ_SET_VOL = dspi::REQ_SET_MASTER_VOLUME, REQ_GET_VOL = dspi::REQ_GET_MASTER_VOLUME;
+constexpr float VOL_MIN = -127.0f;
+#else
+constexpr uint8_t REQ_SET_VOL = dspi::REQ_SET_USER_VOLUME, REQ_GET_VOL = dspi::REQ_GET_USER_VOLUME;
+constexpr float VOL_MIN = -60.0f;
+#endif
+constexpr float VOL_MAX = 0.0f;
+constexpr float BAR_MIN = -60.0f;  // Balkenanzeige deckt -60..0 dB ab
+
+// Farben (RGB565)
+constexpr uint16_t BG = TFT_BLACK, ACC = 0x05FF, DIM = 0x4208, PANEL = 0x18E3,
+                   M_GREEN = 0x07E8, M_YELLOW = 0xFEA0, M_RED = 0xF8A2;
+
+// ---------------- Globale Objekte -----------------------------------------
+LGFX_TDisplayS3 tft;
+LGFX_Sprite spr(&tft);
+dspi::Link dspiLink(Serial1);
+Preferences prefs;
+WebServer web(80);
+WiFiClient mqttNet;
+PubSubClient mqtt(mqttNet);
+
+struct State {
+  bool online = false;
+  float volume = -20.0f;     // Stand laut DSPi
+  bool mute = false;
+  uint8_t preset = 0;
+  uint16_t presetMask = 0;   // belegte Slots
+  char presetName[33] = "";
+  char presetNames[10][17] = {};  // Kurznamen aller Slots (fuer Web/MQTT)
+  char fw[20] = "";
+  uint8_t numOutputs = 0;    // aus GET_PLATFORM
+  uint16_t outEnabled = 0;   // Bitmaske aktiver Ausgaenge
+  char source[40] = "";      // z. B. "USB  24 bit  48 kHz"
+  uint8_t cpu0 = 0, cpu1 = 0;
+  bool loudness = false, leveller = false;
+} st;
+
+struct Settings {            // im Flash gespeichert
+  uint8_t brightness = 100;  // Prozent
+  uint8_t standbyIdx = 3;    // Index in STANDBY_MIN
+  uint8_t standbyBright = 5; // Prozent, 0 = Display aus
+  int8_t  nightLimit = -25;  // dB
+} cfg;
+static const uint16_t STANDBY_MIN[] = {0, 1, 2, 5, 10, 30};
+static const char* const STANDBY_LABELS[] = {"aus", "1 min", "2 min", "5 min", "10 min", "30 min"};
+static const uint16_t SLEEP_MIN[] = {0, 15, 30, 45, 60, 90, 120};
+static const char* const SLEEP_LABELS[] = {"aus", "15 min", "30 min", "45 min", "60 min", "90 min", "120 min"};
+
+struct Night { bool on = false; bool prevLoudness = false, prevLeveller = false; } night;
+struct SleepTimer { uint32_t endMs = 0; bool fading = false; uint32_t fadeT0 = 0, lastStep = 0; float fadeFrom = 0; } sleepT;
+
+float volTarget = NAN, volSent = NAN;
+bool dirty = true;
+bool standby = false;
+uint32_t lastActivity = 0;
+uint32_t clipUntil = 0;
+uint32_t lastWebMeters = 0;  // Web-Oberflaeche fragt Pegel ab -> Pegel weiter abfragen
+bool otaActive = false;
+volatile uint16_t wifiReason = 0;   // letzter Trennungsgrund vom WLAN-Treiber
+
+// Uebersetzt die haeufigsten Trennungsgruende in Klartext fuer die Statusseite.
+const char* wifiReasonText(uint16_t r) {
+  switch (r) {
+    case 0:   return "verbinde ...";
+    case 201: return "Netz nicht gefunden";      // SSID falsch, zu weit weg oder nur 5 GHz
+    case 2: case 15: case 202: case 204:
+              return "Passwort falsch?";
+    case 200: return "Signal verloren";
+    case 203: return "Router lehnt ab";          // z. B. MAC-Filter, zu viele Geraete
+    case 205: return "Verbindung fehlgeschlagen";
+    case 210: case 211:
+              return "Verschluesselung (WPA3?)";
+    case 212: return "Signal zu schwach";
+    default:  return nullptr;
+  }
+}
+
+// WLAN- und MQTT-Zugangsdaten: im Flash gespeichert (Web-Oberflaeche),
+// Startwerte aus config.h, solange noch nichts gespeichert ist.
+struct NetCfg {
+  char ssid[33] = "", pass[65] = "";
+  char mqttHost[64] = "", mqttUser[33] = "", mqttPass[65] = "", mqttBase[33] = "dspi";
+  uint16_t mqttPort = 1883;
+} ncfg;
+bool apMode = false;          // Setup-Hotspot aktiv
+uint32_t apStart = 0;
+uint32_t restartAt = 0;      // geplanter Neustart (nach WLAN-Einstellung)
+DNSServer dns;
+bool toneFromWeb = false;     // Testton ueber Web gestartet -> stoppt, wenn die Seite zu ist
+uint32_t lastWebPoll = 0;
+
+void loadNetCfg() {
+  auto load = [](const char* key, char* dst, size_t cap, const char* def) {
+    if (prefs.isKey(key)) prefs.getString(key, dst, cap);
+    else { strncpy(dst, def, cap - 1); dst[cap - 1] = 0; }
+  };
+  load("wssid", ncfg.ssid, sizeof ncfg.ssid, WIFI_SSID);
+  load("wpass", ncfg.pass, sizeof ncfg.pass, WIFI_PASS);
+  load("mhost", ncfg.mqttHost, sizeof ncfg.mqttHost, MQTT_HOST);
+  load("muser", ncfg.mqttUser, sizeof ncfg.mqttUser, MQTT_USER);
+  load("mpass", ncfg.mqttPass, sizeof ncfg.mqttPass, MQTT_PASS);
+  load("mbase", ncfg.mqttBase, sizeof ncfg.mqttBase, MQTT_BASE);
+  ncfg.mqttPort = prefs.getUShort("mport", MQTT_PORT);
+}
+
+void saveNetCfg() {
+  prefs.putString("wssid", ncfg.ssid);
+  prefs.putString("wpass", ncfg.pass);
+  prefs.putString("mhost", ncfg.mqttHost);
+  prefs.putString("muser", ncfg.mqttUser);
+  prefs.putString("mpass", ncfg.mqttPass);
+  prefs.putString("mbase", ncfg.mqttBase);
+  prefs.putUShort("mport", ncfg.mqttPort);
+}
+
+
+Screen screen = SCR_MAIN;
+bool eqLink = true;          // EQ-Aenderungen auch auf den Partnerkanal (L/R bzw. Ausgangspaar)
+
+float maxVolume() { return night.on ? (float)cfg.nightLimit : VOL_MAX; }
+
+// ---------------- Pegelanzeige --------------------------------------------
+constexpr int MAX_METERS = 12;
+Meter meters[MAX_METERS];
+int numMeters = 0;
+int numChannels = 0;         // aus Laenge der Statusantwort ermittelt
+uint32_t lastMeterPoll = 0;
+
+void buildMeters() {
+  numMeters = 0;
+  if (!numChannels) return;
+  int nIn = numChannels - st.numOutputs;  // Kanalindex: erst Eingaenge, dann Ausgaenge
+  if (nIn < 2) nIn = 2;
+  auto add = [](uint8_t ch, const char* lbl) {
+    if (numMeters >= MAX_METERS) return;
+    Meter& m = meters[numMeters++];
+    m.ch = ch; strncpy(m.label, lbl, 2); m.label[2] = 0;
+    m.lvl = m.hold = METER_FLOOR_DB; m.holdT = 0;
+  };
+  add(0, "L"); add(1, "R");
+  for (int o = 0; o < st.numOutputs; o++) {
+    if (!(st.outEnabled & (1u << o))) continue;
+    char l[3]; snprintf(l, sizeof l, "%d", o + 1);
+    add(nIn + o, l);
+  }
+}
+
+void pollMeters() {
+  uint8_t b[64]; uint16_t n = 0;
+  uint32_t now = millis();
+  lastMeterPoll = now;
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 9, b, sizeof b, &n) != dspi::ST_OK) return;
+  // Layout: peaks[N] (u16 LE, Q15) | cpu0 | cpu1 | clip_flags (u32) | aktive Eingaenge
+  int ch = (n >= 7) ? (n - 7) / 2 : 0;
+  if (ch < 2) return;
+  if (ch != numChannels) { numChannels = ch; buildMeters(); }
+  st.cpu0 = b[ch * 2]; st.cpu1 = b[ch * 2 + 1];
+  static uint32_t prev = 0;
+  float dt = prev ? (now - prev) / 1000.0f : 0.04f;
+  if (dt > 0.5f) dt = 0.5f;
+  prev = now;
+  for (int i = 0; i < numMeters; i++) {
+    Meter& m = meters[i];
+    uint16_t pk = b[m.ch * 2] | (b[m.ch * 2 + 1] << 8);
+    if (pk >= CLIP_LEVEL) clipUntil = now + CLIP_SHOW_MS;
+    float db = pk ? 20.0f * log10f(pk / 32767.0f) : -120.0f;
+    m.lvl = max(db, m.lvl - METER_DECAY_DBS * dt);
+    if (m.lvl < METER_FLOOR_DB) m.lvl = METER_FLOOR_DB;
+    if (db >= m.hold) { m.hold = db; m.holdT = now; }
+    else if (now - m.holdT > PEAK_HOLD_MS) m.hold = max(m.lvl, m.hold - METER_DECAY_DBS * dt);
+  }
+  dirty = true;
+}
+
+// ---------------- Encoder (Interrupt, Quadratur-Zustandstabelle) ----------
+volatile int32_t encCount = 0;
+volatile uint8_t encState = 0;
+void IRAM_ATTR encIsr() {
+  static const int8_t tbl[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
+  encState = ((encState << 2) | (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B)) & 0x0F;
+  encCount += tbl[encState];
+}
+// Liefert ganze Rasten seit dem letzten Aufruf (4 Flanken pro Raste).
+// Falls dein Encoder 2 Flanken pro Raste hat: STEPS_PER_DETENT auf 2 setzen.
+constexpr int STEPS_PER_DETENT = 4;
+int readDetents() {
+  noInterrupts();
+  int32_t c = encCount;
+  int d = c / STEPS_PER_DETENT;
+  encCount = c - d * STEPS_PER_DETENT;
+  interrupts();
+  return d;
+}
+
+Button btnEnc{PIN_ENC_SW}, btnNext{PIN_KEY_NEXT}, btnPrev{PIN_KEY_PREV};
+
+// ---------------- Helligkeit / Einstellungen ------------------------------
+void applyBrightness() {
+  uint8_t pct = standby ? cfg.standbyBright : cfg.brightness;
+  analogWrite(PIN_LCD_BL, map(pct, 0, 100, 0, 255));
+}
+
+void loadSettings() {
+  cfg.brightness    = prefs.getUChar("bl", 100);
+  cfg.standbyIdx    = prefs.getUChar("sbIdx", 3);
+  cfg.standbyBright = prefs.getUChar("sbBl", 5);
+  cfg.nightLimit    = prefs.getChar("night", -25);
+  if (cfg.standbyIdx >= sizeof STANDBY_MIN / sizeof STANDBY_MIN[0]) cfg.standbyIdx = 3;
+}
+
+void saveSettings() {  // schreibt nur, was sich geaendert hat
+  if (prefs.getUChar("bl", 100)   != cfg.brightness)    prefs.putUChar("bl", cfg.brightness);
+  if (prefs.getUChar("sbIdx", 3)  != cfg.standbyIdx)    prefs.putUChar("sbIdx", cfg.standbyIdx);
+  if (prefs.getUChar("sbBl", 5)   != cfg.standbyBright) prefs.putUChar("sbBl", cfg.standbyBright);
+  if (prefs.getChar("night", -25) != cfg.nightLimit)    prefs.putChar("night", cfg.nightLimit);
+}
+
+// ---------------- DSPi-Kommunikation --------------------------------------
+bool readPresetInfo() {
+  uint8_t dir[7]; uint16_t n = 0;
+  if (dspiLink.get(dspi::REQ_PRESET_GET_DIR, 0, dir, 7, &n) != dspi::ST_OK || n < 2) return false;
+  st.presetMask = dir[0] | (dir[1] << 8);
+  if (dspiLink.getU8(dspi::REQ_PRESET_GET_ACTIVE, 0, &st.preset) != dspi::ST_OK) return false;
+  st.presetName[0] = 0;
+  for (int s = 0; s < 10; s++) {
+    uint8_t name[32] = {0};
+    st.presetNames[s][0] = 0;
+    if (!(st.presetMask & (1u << s)) && s != st.preset) continue;
+    if (dspiLink.get(dspi::REQ_PRESET_GET_NAME, s, name, 32, &n) == dspi::ST_OK) {
+      memcpy(st.presetNames[s], name, 16); st.presetNames[s][16] = 0;
+      if (s == st.preset) { memcpy(st.presetName, name, 32); st.presetName[32] = 0; }
+    }
+  }
+  return true;
+}
+
+void readOutputs() {
+  st.outEnabled = 0;
+  for (int o = 0; o < st.numOutputs && o < 16; o++) {
+    uint8_t e = 0;
+    if (dspiLink.getU8(dspi::REQ_GET_OUTPUT_ENABLE, o, &e) == dspi::ST_OK && e) st.outEnabled |= 1u << o;
+  }
+  buildMeters();
+}
+
+void pollSource() {
+  static const char* const names[] = {"USB", "S/PDIF", "I2S", "ADAT", "S/PDIF 2", "S/PDIF 3", "S/PDIF 4"};
+  uint8_t src = 0, b[16]; uint16_t n = 0;
+  if (dspiLink.getU8(dspi::REQ_GET_INPUT_SOURCE, 0, &src) != dspi::ST_OK) return;
+  const char* name = src < 7 ? names[src] : "?";
+  uint32_t rate = 0;
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&rate, b, 4);
+  char rs[12];
+  if (rate % 1000 == 0) snprintf(rs, sizeof rs, "%lu kHz", (unsigned long)(rate / 1000));
+  else snprintf(rs, sizeof rs, "%.1f kHz", rate / 1000.0f);
+
+  char s[sizeof st.source];
+  if (src == 0) {
+    uint32_t alt = 0;
+    if (dspiLink.get(dspi::REQ_GET_STATUS, 11, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&alt, b, 4);
+    if (alt == 0) snprintf(s, sizeof s, "USB  kein Stream");
+    else if (alt <= 2) snprintf(s, sizeof s, "USB  %d bit  %s", alt == 2 ? 24 : 16, rs);
+    else snprintf(s, sizeof s, "USB  %d ch  16 bit  %s", (int)(alt - 1) * 2, rs);
+  } else if (src == 1 || src >= 4) {
+    bool locked = dspiLink.get(dspi::REQ_GET_SPDIF_RX, 0, b, 16, &n) == dspi::ST_OK && n >= 1 && b[0] == 2;
+    if (locked) snprintf(s, sizeof s, "%s  %s", name, rs);
+    else snprintf(s, sizeof s, "%s  kein Signal", name);
+  } else {
+    snprintf(s, sizeof s, "%s  %s", name, rs);
+  }
+  if (strcmp(s, st.source)) { strcpy(st.source, s); dirty = true; }
+}
+
+bool connectDspi() {
+  uint8_t p[4]; uint16_t n = 0;
+  if (dspiLink.get(dspi::REQ_GET_PLATFORM, 0, p, 4, &n) != dspi::ST_OK || n < 4) return false;
+  snprintf(st.fw, sizeof st.fw, "%s v%u.%u.%u", p[0] ? "RP2350" : "RP2040",
+           p[1], p[2] >> 4, p[2] & 0x0F);
+  st.numOutputs = p[3];
+  readPresetInfo();
+  readOutputs();
+  pollSource();
+  return true;
+}
+
+// Zyklischer Abgleich, damit Aenderungen ueber PC/Console auch angezeigt werden.
+void pollState() {
+  float v; uint8_t m;
+  if (dspiLink.getFloat(REQ_GET_VOL, &v) != dspi::ST_OK) { st.online = false; dirty = true; return; }
+  if (isnan(volTarget) && !sleepT.fading && v != st.volume) { st.volume = v; dirty = true; }
+  if (dspiLink.getU8(dspi::REQ_GET_USER_MUTE, 0, &m) == dspi::ST_OK && (bool)m != st.mute) {
+    st.mute = m; dirty = true;
+  }
+  if (dspiLink.getU8(dspi::REQ_GET_LOUDNESS, 0, &m) == dspi::ST_OK) st.loudness = m;
+  if (dspiLink.getU8(dspi::REQ_GET_LEVELLER, 0, &m) == dspi::ST_OK) st.leveller = m;
+  uint8_t active;
+  if (dspiLink.getU8(dspi::REQ_PRESET_GET_ACTIVE, 0, &active) == dspi::ST_OK && active != st.preset) {
+    readPresetInfo(); readOutputs(); dirty = true;
+  }
+}
+
+// ---------------- Aktionen (Encoder, Menue, Web und MQTT nutzen dieselben) --
+bool sendVolume(float db) { return dspiLink.setFloat(REQ_SET_VOL, db) == dspi::ST_OK; }
+
+void setVolumeAbs(float db) {
+  db = constrain(db, VOL_MIN, maxVolume());
+  if (sendVolume(db)) { st.volume = db; volTarget = NAN; volSent = NAN; dirty = true; }
+}
+
+// Mute mit kurzer Rampe statt hartem Schnitt. Die Lautstaerke steht danach wieder
+// auf dem alten Wert, nur eben stummgeschaltet.
+void softMute(bool on) {
+  if (on == st.mute) return;
+  float v = st.volume;
+  bool ramp = v > VOL_MIN + 1;
+  auto stepTo = [&](int i) {  // i = 0 .. SOFT_MUTE_STEPS
+    float t = v - SOFT_MUTE_RANGE_DB * i / SOFT_MUTE_STEPS;
+    sendVolume(max(t, VOL_MIN));
+    delay(35);
+  };
+  uint8_t m = on;
+  if (on) {
+    if (ramp) for (int i = 1; i <= SOFT_MUTE_STEPS; i++) stepTo(i);
+    dspiLink.set(dspi::REQ_SET_USER_MUTE, 0, &m, 1);
+    if (ramp) sendVolume(v);
+  } else {
+    if (ramp) sendVolume(max(v - SOFT_MUTE_RANGE_DB, VOL_MIN));
+    dspiLink.set(dspi::REQ_SET_USER_MUTE, 0, &m, 1);
+    if (ramp) for (int i = SOFT_MUTE_STEPS - 1; i >= 0; i--) stepTo(i);
+  }
+  st.mute = on;
+  dirty = true;
+}
+
+void loadPreset(uint8_t s) {
+  if (s > 9) return;
+  uint8_t res;
+  if (dspiLink.getU8(dspi::REQ_PRESET_LOAD, s, &res) == dspi::ST_OK && res == 0) {
+    delay(150);  // Laden laeuft verzoegert in der DSPi-Hauptschleife
+    readPresetInfo();
+    readOutputs();
+    float v; if (dspiLink.getFloat(REQ_GET_VOL, &v) == dspi::ST_OK) st.volume = v;
+    if (night.on && st.volume > maxVolume()) setVolumeAbs(maxVolume());
+  }
+  dirty = true;
+}
+
+void stepPreset(int dir) {
+  if (!st.presetMask) return;
+  uint8_t s = st.preset;
+  for (int i = 0; i < 10; i++) {
+    s = (s + 10 + dir) % 10;
+    if (st.presetMask & (1u << s)) break;
+  }
+  if (s != st.preset) loadPreset(s);
+}
+
+void setDspiFlag(uint8_t setReq, bool on) {
+  uint8_t u = on;
+  dspiLink.set(setReq, 0, &u, 1);
+  if (setReq == dspi::REQ_SET_LOUDNESS) st.loudness = on;
+  if (setReq == dspi::REQ_SET_LEVELLER) st.leveller = on;
+}
+
+// Nachtmodus: Leveller + Loudness an, Lautstaerke auf cfg.nightLimit begrenzt.
+// Beim Ausschalten werden die vorherigen Einstellungen wiederhergestellt.
+void setNight(bool on) {
+  if (on == night.on) return;
+  if (on) {
+    uint8_t u;
+    night.prevLoudness = dspiLink.getU8(dspi::REQ_GET_LOUDNESS, 0, &u) == dspi::ST_OK ? u : st.loudness;
+    night.prevLeveller = dspiLink.getU8(dspi::REQ_GET_LEVELLER, 0, &u) == dspi::ST_OK ? u : st.leveller;
+    setDspiFlag(dspi::REQ_SET_LOUDNESS, true);
+    setDspiFlag(dspi::REQ_SET_LEVELLER, true);
+    night.on = true;
+    if (st.volume > maxVolume()) setVolumeAbs(maxVolume());
+  } else {
+    setDspiFlag(dspi::REQ_SET_LOUDNESS, night.prevLoudness);
+    setDspiFlag(dspi::REQ_SET_LEVELLER, night.prevLeveller);
+    night.on = false;
+  }
+  dirty = true;
+}
+
+void startSleep(uint16_t minutes) {
+  if (sleepT.fading) sendVolume(sleepT.fadeFrom);  // laufendes Ausblenden abbrechen
+  sleepT = SleepTimer();
+  if (minutes) sleepT.endMs = millis() + minutes * 60000UL;
+  dirty = true;
+}
+
+int sleepRemainingMin() {
+  if (!sleepT.endMs || sleepT.fading) return 0;
+  int32_t ms = (int32_t)(sleepT.endMs - millis());
+  return ms > 0 ? (ms + 59999) / 60000 : 0;
+}
+
+void enterStandby() {
+  if (standby) return;
+  standby = true;
+  applyBrightness();
+  dirty = true;
+}
+
+void wake() {
+  lastActivity = millis();
+  if (!standby) return;
+  standby = false;
+  applyBrightness();
+  dirty = true;
+}
+
+void sleepLoop(uint32_t now) {
+  if (!sleepT.endMs) return;
+  if (!sleepT.fading) {
+    if ((int32_t)(now - sleepT.endMs) < 0) return;
+    if (st.mute) { startSleep(0); enterStandby(); return; }  // schon stumm: nur Standby
+    sleepT.fading = true; sleepT.fadeT0 = now; sleepT.fadeFrom = st.volume; sleepT.lastStep = 0;
+  }
+  if (now - sleepT.lastStep < 200) return;
+  sleepT.lastStep = now;
+  float p = (now - sleepT.fadeT0) / (float)SLEEP_FADE_MS;
+  if (p < 1) {
+    sendVolume(max(sleepT.fadeFrom - SLEEP_FADE_DB * p, VOL_MIN));
+    dirty = true;
+    return;
+  }
+  // Ende: stumm schalten, alte Lautstaerke wieder setzen, Display in Standby
+  uint8_t m = 1;
+  dspiLink.set(dspi::REQ_SET_USER_MUTE, 0, &m, 1);
+  sendVolume(sleepT.fadeFrom);
+  st.mute = true; st.volume = sleepT.fadeFrom;
+  sleepT = SleepTimer();
+  enterStandby();
+}
+
+// Benutzer greift waehrend des Ausblendens ein -> Sleep-Timer abbrechen
+void cancelSleepFadeOnInput() {
+  if (sleepT.fading) startSleep(0);
+}
+
+// ---------------- Menue ---------------------------------------------------
+static const char* const SRC_LABELS[] = {"USB", "S/PDIF", "I2S", "ADAT", "S/PDIF 2", "S/PDIF 3", "S/PDIF 4"};
+constexpr int SRC_EDIT_MAX = 2;  // im Menue waehlbar: USB, S/PDIF, I2S
+
+static const char* const PAGE_TITLE[P_COUNT] = {"Menue", "Klang", "Ausgaenge", "Ausgang", "Testton", "Einstellungen", "Status", "Equalizer"};
+static const Page PAGE_PARENT[P_COUNT] = {P_MAIN, P_MAIN, P_MAIN, P_OUTPUTS, P_MAIN, P_MAIN, P_MAIN, P_MAIN};
+
+constexpr int MAX_ITEMS = 24;
+Item items[MAX_ITEMS];
+int numItems = 0, menuSel = 0, menuTop = 0;
+Page page = P_MAIN;
+uint8_t pageOut = 0;           // Ausgang fuer die Seite P_OUTPUT
+int retSel[P_COUNT] = {0};     // Auswahl merken, wenn man in ein Untermenue geht
+bool menuEdit = false, menuPending = false;
+float editOrig = 0;
+uint32_t menuLastInput = 0, menuLastSend = 0, lastStatusRead = 0;
+char toast[40] = ""; uint32_t toastUntil = 0;
+
+void showToast(const char* t) {
+  strncpy(toast, t, sizeof toast - 1); toast[sizeof toast - 1] = 0;
+  toastUntil = millis() + 2000; dirty = true;
+}
+
+// ----- Testton (Signalgenerator der DSPi) -----
+static const char* const TT_SIGNALS[] = {"Sinus", "Rosa Rauschen", "Rauschen wandernd", "Kanal-ID", "Sweep"};
+static const float TT_FREQS[] = {50, 100, 250, 500, 1000, 2000, 5000, 10000};
+struct ToneState { uint8_t signal = 0, freqIdx = 4, chan = 0; float level = -30; bool running = false; } tt;
+uint8_t ttChanOut[16]; int ttNumChan = 0;
+char toneErr[64] = "";   // letzter Fehler beim Starten (fuer die Web-Oberflaeche)   // Index 0 = alle aktiven Ausgaenge, dann einzelne
+
+void buildToneChannels() {
+  ttNumChan = 0;
+  ttChanOut[ttNumChan++] = 0xFF;
+  for (int o = 0; o < st.numOutputs && o < 15; o++)
+    if (st.outEnabled & (1u << o)) ttChanOut[ttNumChan++] = o;
+  if (tt.chan >= ttNumChan) tt.chan = 0;
+}
+
+// Liefert den Status der DSPi-Antwort (0 = OK)
+int sendToneConfig() {
+  uint8_t c[36] = {0};
+  uint16_t mask = ttChanOut[tt.chan] == 0xFF ? st.outEnabled : (1u << ttChanOut[tt.chan]);
+  uint8_t type = 0, flags = 0; uint32_t dur = 0; uint16_t rep = 0, gap = 0;
+  float p1 = 0, p2 = 0;
+  switch (tt.signal) {
+    case 0: type = 0; p1 = TT_FREQS[tt.freqIdx]; break;          // Sinus, Dauerton
+    case 1: type = 3; break;                                      // Rosa Rauschen
+    case 2: type = 3; flags = 0x04; dur = 2000; rep = 0; break;   // wandert alle 2 s zum naechsten Kanal
+    case 3: type = 14; p1 = 120; rep = 0; break;                  // Kanal-ID-Melodie, endlos
+    case 4: type = 4; p1 = 20; p2 = 20000; dur = 10000; gap = 1000; break;  // Log-Sweep 10 s
+  }
+  c[0] = 1; c[1] = type;
+  c[2] = mask & 0xFF; c[3] = mask >> 8;
+  c[6] = flags;
+  memcpy(c + 8, &tt.level, 4);
+  memcpy(c + 12, &dur, 4);
+  memcpy(c + 16, &rep, 2);
+  memcpy(c + 18, &gap, 2);
+  memcpy(c + 20, &p1, 4);
+  memcpy(c + 24, &p2, 4);
+  return dspiLink.set(dspi::REQ_SIGGEN_SET_CONFIG, 0, c, sizeof c);
+}
+
+void stopTone() {
+  uint8_t ack;
+  dspiLink.getU8(dspi::REQ_SIGGEN_CONTROL, 0, &ack);
+  tt.running = false;
+}
+
+// Startet den Generator und prueft danach, ob er wirklich laeuft.
+// Bei Problemen steht der Grund in toneErr (Web-Oberflaeche) und im seriellen Monitor.
+bool startTone() {
+  uint8_t ack = 0;
+  toneErr[0] = 0;
+  uint16_t mask = ttChanOut[tt.chan] == 0xFF ? st.outEnabled : (1u << ttChanOut[tt.chan]);
+  int r = sendToneConfig();
+  if (r != dspi::ST_OK) {
+    snprintf(toneErr, sizeof toneErr, "Konfiguration abgelehnt (Code %d, Kanalmaske 0x%03X)", r, mask);
+  } else if ((r = dspiLink.getU8(dspi::REQ_SIGGEN_CONTROL, 1, &ack)) != dspi::ST_OK) {
+    snprintf(toneErr, sizeof toneErr, "Start abgelehnt (Code %d)", r);
+  } else {
+    delay(150);  // kurz warten, dann nachsehen, ob er laeuft
+    uint8_t sb[16]; uint16_t n = 0;
+    if (dspiLink.get(dspi::REQ_SIGGEN_GET_STATUS, 0, sb, 16, &n) == dspi::ST_OK && n >= 11 && sb[1] == 0)
+      snprintf(toneErr, sizeof toneErr, "DSPi hat den Ton sofort gestoppt (Grund %u)", sb[10]);
+  }
+  if (toneErr[0]) {
+    Serial.printf("Testton: %s\n", toneErr);
+    showToast("Testton abgelehnt");
+    tt.running = false;
+    return false;
+  }
+  tt.running = true;
+  return true;
+}
+
+void applyToneOnOff(Item& it) { if (it.val) startTone(); else stopTone(); it.val = tt.running; }
+void applyToneSignal(Item& it) { tt.signal = (uint8_t)it.val; if (tt.running) sendToneConfig(); }
+void applyToneFreq(Item& it)   { tt.freqIdx = (uint8_t)it.val; if (tt.running) sendToneConfig(); }
+void applyToneLevel(Item& it)  { tt.level = it.val; if (tt.running) sendToneConfig(); }
+void applyToneChan(Item& it)   { tt.chan = (uint8_t)it.val; if (tt.running) sendToneConfig(); }
+void fmtToneFreq(const Item& it, char* o, size_t n) {
+  float f = TT_FREQS[(int)it.val];
+  if (f >= 1000) snprintf(o, n, "%g kHz", f / 1000); else snprintf(o, n, "%g Hz", f);
+}
+void fmtToneChan(const Item& it, char* o, size_t n) {
+  int i = (int)it.val;
+  if (i <= 0 || i >= ttNumChan) snprintf(o, n, "alle"); else snprintf(o, n, "Ausgang %d", ttChanOut[i] + 1);
+}
+
+// ----- Hauptmenue-Aktionen -----
+void fmtPresetSlot(const Item& it, char* o, size_t n) {
+  int s = (int)it.val;
+  snprintf(o, n, "P%d %s", s + 1, (st.presetMask & (1u << s)) ? "belegt" : "frei");
+}
+bool savePreset(uint8_t s) {
+  uint8_t res = 0xFF;
+  char t[40];
+  bool ok = false;
+  if (dspiLink.getU8(dspi::REQ_PRESET_SAVE, s, &res) == dspi::ST_OK && res == 0) {
+    delay(150);  // Flash-Schreiben laeuft verzoegert in der DSPi
+    readPresetInfo();
+    snprintf(t, sizeof t, "In P%d gespeichert", s + 1);
+    ok = true;
+  } else {
+    snprintf(t, sizeof t, "Speichern fehlgeschlagen (%u)", res);
+  }
+  showToast(t);
+  return ok;
+}
+void applyPresetSave(Item& it) { savePreset((uint8_t)it.val); }
+void applyNight(Item& it) { setNight(it.val); }
+uint8_t sleepIdx = 0;
+void applySleep(Item& it) { sleepIdx = (uint8_t)it.val; startSleep(SLEEP_MIN[sleepIdx]); }
+void fmtSleep(const Item& it, char* o, size_t n) {
+  int rem = sleepRemainingMin();
+  if (sleepT.fading) snprintf(o, n, "blendet aus");
+  else if (rem && !menuEdit) snprintf(o, n, "noch %d min", rem);
+  else snprintf(o, n, "%s", SLEEP_LABELS[(int)it.val]);
+}
+
+// ----- Einstellungen -----
+void applyBrightnessItem(Item& it) { cfg.brightness = (uint8_t)it.val; applyBrightness(); }
+void applyStandbyIdx(Item& it)    { cfg.standbyIdx = (uint8_t)it.val; }
+void applyStandbyBright(Item& it) { cfg.standbyBright = (uint8_t)it.val; }
+void applyWifiSetup(Item& it) {
+  if (it.val && !apMode) { startSetupAP(); showToast("Hotspot " AP_SSID " aktiv"); }
+  else if (!it.val && apMode) { showToast("Neustart ..."); restartAt = millis() + 800; }
+}
+void applyNightLimit(Item& it) {
+  cfg.nightLimit = (int8_t)it.val;
+  if (night.on && st.volume > maxVolume()) setVolumeAbs(maxVolume());
+}
+
+// ----- Statusseite -----
+struct StatusInfo { float tempC = NAN, coreV = NAN; uint32_t rate = 0, clkHz = 0; int bufPct = -1; } sinfo;
+
+void readStatusInfo() {
+  uint8_t b[44]; uint16_t n = 0; uint32_t u;
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 16, b, 4, &n) == dspi::ST_OK && n == 4) {
+    int16_t cdeg; memcpy(&cdeg, b, 2); sinfo.tempC = cdeg / 100.0f;
+  }
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 14, b, 4, &n) == dspi::ST_OK && n == 4) { memcpy(&u, b, 4); sinfo.coreV = u / 1000.0f; }
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 13, b, 4, &n) == dspi::ST_OK && n == 4) { memcpy(&u, b, 4); sinfo.clkHz = u; }
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) { memcpy(&u, b, 4); sinfo.rate = u; }
+  if (dspiLink.get(dspi::REQ_GET_BUFFER_STATS, 0, b, 44, &n) == dspi::ST_OK && n >= 8) sinfo.bufPct = b[4 + 3];
+  pollMeters();  // aktualisiert CPU-Last
+  lastStatusRead = millis();
+}
+
+void fmtInfo(const Item& it, char* o, size_t n) {
+  switch (it.wVal) {
+    case 0: snprintf(o, n, "%s", st.fw); break;
+    case 1: if (isnan(sinfo.tempC)) snprintf(o, n, "--"); else snprintf(o, n, "%.1f C", sinfo.tempC); break;
+    case 2: snprintf(o, n, "%u %% / %u %%", st.cpu0, st.cpu1); break;
+    case 3: snprintf(o, n, "%lu Hz", (unsigned long)sinfo.rate); break;
+    case 4: if (sinfo.bufPct < 0) snprintf(o, n, "--"); else snprintf(o, n, "%d %%", sinfo.bufPct); break;
+    case 5: snprintf(o, n, "%lu MHz / %.2f V", (unsigned long)(sinfo.clkHz / 1000000), sinfo.coreV); break;
+    case 6:
+      if (apMode) snprintf(o, n, "Setup: %s", AP_SSID);
+      else if (!ncfg.ssid[0]) snprintf(o, n, "nicht eingerichtet");
+      else if (WiFi.status() == WL_CONNECTED) snprintf(o, n, "%s", WiFi.localIP().toString().c_str());
+      else { const char* t = wifiReasonText(wifiReason);
+             if (t) snprintf(o, n, "%s", t); else snprintf(o, n, "Fehler %u", wifiReason); }
+      break;
+    case 7: if (WiFi.status() == WL_CONNECTED) snprintf(o, n, "%d dBm", WiFi.RSSI()); else snprintf(o, n, "--"); break;
+    case 8:
+      if (!ncfg.mqttHost[0]) snprintf(o, n, "aus");
+      else snprintf(o, n, mqtt.connected() ? "verbunden" : "getrennt");
+      break;
+    case 9: { uint32_t s = millis() / 1000; snprintf(o, n, "%lu h %02lu min", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60)); break; }
+  }
+}
+
+// ----- Menue-Eintraege anlegen -----
+Item& addItem(const char* name, Kind k) {
+  static Item dummy;
+  if (numItems >= MAX_ITEMS) return dummy;
+  Item& it = items[numItems++];
+  memset(&it, 0, sizeof it);
+  strncpy(it.name, name, sizeof it.name - 1);
+  it.kind = k; it.unit = ""; it.step = 1; it.mx = 1;
+  it.live = (k == K_FLOAT);
+  it.ok = (k == K_SUB || k == K_BACK || k == K_INFO || k == K_ACTION);
+  return it;
+}
+Item& dspiToggle(const char* n, uint8_t g, uint8_t s, uint16_t wv = 0) {
+  Item& it = addItem(n, K_TOGGLE); it.getReq = g; it.setReq = s; it.wVal = wv; return it;
+}
+Item& dspiFloat(const char* n, uint8_t g, uint8_t s, uint16_t wv, float mn, float mx, float step, const char* unit) {
+  Item& it = addItem(n, K_FLOAT); it.getReq = g; it.setReq = s; it.wVal = wv;
+  it.mn = mn; it.mx = mx; it.step = step; it.unit = unit; return it;
+}
+Item& localItem(const char* n, Kind k, float val, float mn, float mx, float step, ItemFn apply) {
+  Item& it = addItem(n, k); it.val = val; it.ok = true;
+  it.mn = mn; it.mx = mx; it.step = step; it.apply = apply; return it;
+}
+Item& subItem(const char* n, Page target, uint16_t wv = 0) {
+  Item& it = addItem(n, K_SUB); it.target = target; it.wVal = wv; return it;
+}
+Item& infoItem(const char* n, uint16_t id) {
+  Item& it = addItem(n, K_INFO); it.wVal = id; it.fmt = fmtInfo; return it;
+}
+
+void buildPage() {
+  numItems = 0;
+  char n[24];
+  switch (page) {
+    case P_MAIN: {
+      subItem("Klang", P_SOUND);
+      subItem("Ausgaenge", P_OUTPUTS);
+      subItem("Equalizer", P_EQCH);
+      subItem("Testton", P_TEST);
+      localItem("Nachtmodus", K_TOGGLE, night.on, 0, 1, 1, applyNight);
+      Item& sl = localItem("Sleep-Timer", K_ENUM, sleepRemainingMin() ? sleepIdx : 0, 0, 6, 1, applySleep);
+      sl.fmt = fmtSleep; sl.alwaysApply = true;
+      Item& src = addItem("Eingang", K_ENUM);
+      src.getReq = dspi::REQ_GET_INPUT_SOURCE; src.setReq = dspi::REQ_SET_INPUT_SOURCE;
+      src.mx = SRC_EDIT_MAX; src.labels = SRC_LABELS;
+      Item& ps = localItem("Preset speichern", K_ENUM, st.preset, 0, 9, 1, applyPresetSave);
+      ps.fmt = fmtPresetSlot; ps.alwaysApply = true;
+      subItem("Einstellungen", P_SETTINGS);
+      subItem("Status", P_STATUS);
+      addItem("Schliessen", K_BACK);
+      break;
+    }
+    case P_SOUND:
+      dspiToggle("Loudness",  dspi::REQ_GET_LOUDNESS,  dspi::REQ_SET_LOUDNESS);
+      dspiFloat ("Loudness-Staerke", dspi::REQ_GET_LOUDNESS_INT, dspi::REQ_SET_LOUDNESS_INT, 0, 0, 200, 10, "%");
+      dspiToggle("Leveller",  dspi::REQ_GET_LEVELLER,  dspi::REQ_SET_LEVELLER);
+      dspiToggle("Crossfeed", dspi::REQ_GET_CROSSFEED, dspi::REQ_SET_CROSSFEED);
+      dspiToggle("EQ-Bypass", dspi::REQ_GET_BYPASS,    dspi::REQ_SET_BYPASS);
+      dspiFloat ("Preamp",    dspi::REQ_GET_PREAMP,    dspi::REQ_SET_PREAMP, 0, -30, 12, 0.5f, "dB");
+      addItem("Zurueck", K_BACK);
+      break;
+    case P_OUTPUTS:
+      for (int o = 0; o < st.numOutputs && o < 16; o++) {
+        if (!(st.outEnabled & (1u << o))) continue;
+        snprintf(n, sizeof n, "Ausgang %d", o + 1);
+        subItem(n, P_OUTPUT, o);
+      }
+      addItem("Zurueck", K_BACK);
+      break;
+    case P_OUTPUT:
+      dspiToggle("Stumm", dspi::REQ_GET_OUTPUT_MUTE, dspi::REQ_SET_OUTPUT_MUTE, pageOut);
+      dspiFloat ("Pegel", dspi::REQ_GET_OUTPUT_GAIN, dspi::REQ_SET_OUTPUT_GAIN, pageOut, -40, 12, 0.5f, "dB");
+      dspiFloat ("Delay", dspi::REQ_GET_OUTPUT_DELAY, dspi::REQ_SET_OUTPUT_DELAY, pageOut, 0, 20, 0.1f, "ms");
+      addItem("Zurueck", K_BACK);
+      break;
+    case P_TEST: {
+      buildToneChannels();
+      localItem("Testton", K_TOGGLE, tt.running, 0, 1, 1, applyToneOnOff);
+      Item& sg = localItem("Signal", K_ENUM, tt.signal, 0, 4, 1, applyToneSignal); sg.labels = TT_SIGNALS;
+      Item& fq = localItem("Frequenz (Sinus)", K_ENUM, tt.freqIdx, 0, 7, 1, applyToneFreq); fq.fmt = fmtToneFreq;
+      Item& lv = localItem("Pegel", K_FLOAT, tt.level, -60, 0, 2, applyToneLevel); lv.unit = "dBFS"; lv.live = false;
+      Item& ch = localItem("Kanal", K_ENUM, tt.chan, 0, ttNumChan - 1, 1, applyToneChan); ch.fmt = fmtToneChan;
+      addItem("Zurueck", K_BACK);
+      break;
+    }
+    case P_SETTINGS: {
+      Item& bl = localItem("Helligkeit", K_FLOAT, cfg.brightness, 10, 100, 10, applyBrightnessItem); bl.unit = "%";
+      Item& sb = localItem("Standby nach", K_ENUM, cfg.standbyIdx, 0, 5, 1, applyStandbyIdx); sb.labels = STANDBY_LABELS;
+      Item& sh = localItem("Standby-Helligkeit", K_FLOAT, cfg.standbyBright, 0, 50, 5, applyStandbyBright); sh.unit = "%";
+      Item& nl = localItem("Nacht-Limit", K_FLOAT, cfg.nightLimit, -50, 0, 1, applyNightLimit); nl.unit = "dB"; nl.live = false;
+      localItem("WLAN-Setup-Hotspot", K_TOGGLE, apMode, 0, 1, 1, applyWifiSetup);
+      addItem("Zurueck", K_BACK);
+      break;
+    }
+    case P_EQCH: {
+      localItem("Kanaele gekoppelt", K_TOGGLE, eqLink, 0, 1, 1, [](Item& it) { eqLink = it.val; });
+      int nIn = numInputChannels();
+      Item& l = addItem("Eingang L", K_ACTION); l.wVal = 0; l.apply = openEqFromMenu;
+      Item& r = addItem("Eingang R", K_ACTION); r.wVal = 1; r.apply = openEqFromMenu;
+      for (int o = 0; o < st.numOutputs && o < 16; o++) {
+        if (!(st.outEnabled & (1u << o))) continue;
+        snprintf(n, sizeof n, "Ausgang %d", o + 1);
+        Item& it = addItem(n, K_ACTION); it.wVal = nIn + o; it.apply = openEqFromMenu;
+      }
+      addItem("Zurueck", K_BACK);
+      break;
+    }
+    case P_STATUS:
+      infoItem("Firmware", 0);
+      infoItem("Temperatur", 1);
+      infoItem("CPU-Last", 2);
+      infoItem("Samplerate", 3);
+      infoItem("Puffer", 4);
+      infoItem("Takt / Spannung", 5);
+      infoItem("WLAN", 6);
+      infoItem("Signal", 7);
+      infoItem("MQTT", 8);
+      infoItem("Laufzeit", 9);
+      addItem("Zurueck", K_BACK);
+      break;
+    default: break;
+  }
+}
+
+void readPageValues() {
+  if (page == P_TEST) {  // laeuft der Generator noch? (stoppt z. B. bei Preset-Wechsel)
+    uint8_t s[16]; uint16_t n = 0;
+    if (dspiLink.get(dspi::REQ_SIGGEN_GET_STATUS, 0, s, 16, &n) == dspi::ST_OK && n >= 2) {
+      tt.running = s[1] != 0;
+      items[0].val = tt.running;
+    }
+  }
+  if (page == P_STATUS) readStatusInfo();
+  for (int i = 0; i < numItems; i++) {
+    Item& it = items[i];
+    if (!it.getReq) continue;
+    if (it.kind == K_FLOAT) {
+      float f; it.ok = dspiLink.getFloat(it.getReq, it.wVal, &f) == dspi::ST_OK;
+      if (it.ok) it.val = f;
+    } else {
+      uint8_t u; it.ok = dspiLink.getU8(it.getReq, it.wVal, &u) == dspi::ST_OK;
+      if (it.ok) it.val = u;
+    }
+  }
+}
+
+void sendItem(Item& it) {
+  if (it.apply) { it.apply(it); return; }
+  if (!it.setReq) return;
+  if (it.kind == K_FLOAT) {
+    uint8_t p[4]; float f = it.val; memcpy(p, &f, 4);
+    dspiLink.set(it.setReq, it.wVal, p, 4);
+  } else {
+    uint8_t u = (uint8_t)it.val;
+    dspiLink.set(it.setReq, it.wVal, &u, 1);
+  }
+  if (it.setReq == dspi::REQ_SET_LOUDNESS) st.loudness = it.val;
+  if (it.setReq == dspi::REQ_SET_LEVELLER) st.leveller = it.val;
+}
+
+void formatValue(const Item& it, char* out, size_t len) {
+  out[0] = 0;
+  if (it.kind == K_SUB || it.kind == K_ACTION) { snprintf(out, len, ">"); return; }
+  if (it.kind == K_BACK) return;
+  if (!it.ok) { snprintf(out, len, "--"); return; }
+  if (it.fmt) { it.fmt(it, out, len); return; }
+  switch (it.kind) {
+    case K_TOGGLE: snprintf(out, len, it.val ? "AN" : "AUS"); break;
+    case K_FLOAT:
+      if (!strcmp(it.unit, "dB")) snprintf(out, len, "%+.1f dB", it.val);
+      else if (it.step < 1) snprintf(out, len, "%.1f %s", it.val, it.unit);
+      else snprintf(out, len, "%.0f %s", it.val, it.unit);
+      break;
+    case K_ENUM: {
+      int v = (int)it.val;
+      snprintf(out, len, "%s", (it.labels && v >= 0) ? it.labels[v] : "?");
+      break;
+    }
+    default: break;
+  }
+}
+
+void enterPage(Page p, uint16_t param, int sel) {
+  page = p;
+  if (p == P_OUTPUT) pageOut = (uint8_t)param;
+  buildPage();
+  readPageValues();
+  menuSel = constrain(sel, 0, numItems - 1); menuTop = 0;
+  menuEdit = false; menuPending = false;
+  dirty = true;
+}
+
+void openMenu() {
+  screen = SCR_MENU;
+  memset(retSel, 0, sizeof retSel);
+  enterPage(P_MAIN, 0, 0);
+  menuLastInput = millis();
+  readDetents();
+}
+
+void closeMenu() {
+  if (menuPending) { sendItem(items[menuSel]); menuPending = false; }
+  if (tt.running) stopTone();  // Testton nie unbeaufsichtigt weiterlaufen lassen
+  screen = SCR_MAIN; menuEdit = false;
+  saveSettings();
+  readDetents();
+  volTarget = NAN;
+  pollState(); pollSource();
+  dirty = true;
+}
+
+void goBack() {
+  if (page == P_MAIN) { closeMenu(); return; }
+  if (page == P_SETTINGS) saveSettings();
+  Page parent = PAGE_PARENT[page];
+  enterPage(parent, pageOut, retSel[parent]);
+}
+
+void menuActivate() {
+  Item& it = items[menuSel];
+  switch (it.kind) {
+    case K_TOGGLE:
+      if (!it.ok) return;
+      it.val = it.val ? 0 : 1; sendItem(it); break;
+    case K_FLOAT: case K_ENUM:
+      if (!it.ok) return;
+      if (!menuEdit) { menuEdit = true; editOrig = it.val; break; }
+      if (menuPending || it.alwaysApply || (!it.live && it.val != editOrig)) sendItem(it);
+      menuPending = false; menuEdit = false;
+      if (it.setReq == dspi::REQ_SET_INPUT_SOURCE) { delay(200); pollSource(); }  // Wechsel laeuft verzoegert
+      break;
+    case K_SUB:
+      retSel[page] = menuSel;
+      enterPage(it.target, it.wVal, 0);
+      return;
+    case K_BACK: goBack(); return;
+    case K_INFO: return;
+    case K_ACTION: retSel[page] = menuSel; if (it.apply) it.apply(it); return;
+  }
+  dirty = true;
+}
+
+void menuCancelEdit() {
+  Item& it = items[menuSel];
+  if (it.val != editOrig) {
+    it.val = editOrig;
+    if (it.live) sendItem(it);  // bereits live gesendeten Wert zuruecknehmen
+  }
+  menuEdit = false; menuPending = false; dirty = true;
+}
+
+void menuLoop(uint32_t now) {
+  int d = readDetents();
+  if (d) {
+    menuLastInput = now;
+    if (menuEdit) {
+      Item& it = items[menuSel];
+      it.val = constrain(it.val + d * it.step, it.mn, it.mx);
+      if (it.live) menuPending = true;
+    } else {
+      menuSel = constrain(menuSel + d, 0, numItems - 1);
+    }
+    dirty = true;
+  }
+  // Live-Werte (Pegel, Delay, Helligkeit ...) gedrosselt senden. Auswahllisten wie
+  // Eingang oder Preset-Slot erst beim Bestaetigen.
+  if (menuPending && now - menuLastSend > 80) {
+    menuLastSend = now;
+    sendItem(items[menuSel]);
+    menuPending = false;
+  }
+
+  BtnEv e = btnEnc.poll();
+  if (e == EV_SHORT) { menuLastInput = now; menuActivate(); }
+  else if (e == EV_LONG) { menuLastInput = now; if (menuEdit) menuCancelEdit(); else goBack(); }
+  if (screen != SCR_MENU) return;
+  if (btnPrev.poll() == EV_SHORT) {
+    menuLastInput = now;
+    if (menuEdit) menuCancelEdit(); else goBack();
+  }
+  if (screen != SCR_MENU) return;
+  if (btnNext.poll() == EV_SHORT && !menuEdit) {
+    menuLastInput = now;
+    menuSel = (menuSel + 1) % numItems; dirty = true;
+  }
+  static uint32_t lastTick = 0;
+  if (page == P_STATUS && now - lastStatusRead > 1000) { readStatusInfo(); dirty = true; }
+  if (page == P_MAIN && sleepT.endMs && now - lastTick > 1000) { lastTick = now; dirty = true; }  // Restzeit
+  if (toast[0] && now > toastUntil) { toast[0] = 0; dirty = true; }
+  if (now - menuLastInput > MENU_TIMEOUT_MS && !tt.running) closeMenu();
+}
+
+// ---------------- Netzwerk: WLAN, Setup-Hotspot, NTP, OTA, Web, MQTT ------
+bool netStarted = false;   // NTP/OTA gestartet (nur im Heim-WLAN)
+bool webStarted = false;
+bool everConnected = false;
+uint32_t staStart = 0, lastMqttTry = 0, lastMqttPub = 0;
+
+bool timeValid(struct tm* t) {
+  if (!netStarted) return false;
+  return getLocalTime(t, 0) && t->tm_year > 120;
+}
+
+// ----- Gemeinsame Befehle fuer Web und MQTT -----
+// Werte: Zahl, 0/1, true/false, on/off, toggle. Ausgaenge als "Nummer:Wert" (Nummer ab 1).
+bool parseBool(const char* v, bool current) {
+  if (!strcasecmp(v, "toggle")) return !current;
+  return !strcasecmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "on");
+}
+
+bool parseOutput(const char* v, uint8_t& out, const char*& rest) {
+  int n = atoi(v);
+  rest = strchr(v, ':');
+  if (!rest || n < 1 || n > st.numOutputs) return false;
+  rest++;
+  out = n - 1;
+  return true;
+}
+
+void setDspiFloat(uint8_t req, uint16_t wVal, float f) {
+  uint8_t p[4]; memcpy(p, &f, 4);
+  dspiLink.set(req, wVal, p, 4);
+}
+void setDspiU8(uint8_t req, uint16_t wVal, uint8_t u) { dspiLink.set(req, wVal, &u, 1); }
+
+bool handleCommand(const char* key, const char* val) {
+  if (!st.online) return false;
+  uint8_t o; const char* rest;
+  // ---- Bedienung ----
+  if (!strcmp(key, "volume") || !strcmp(key, "vol")) setVolumeAbs(atof(val));
+  else if (!strcmp(key, "mute"))     softMute(parseBool(val, st.mute));
+  else if (!strcmp(key, "preset"))   loadPreset((uint8_t)(atoi(val) - 1));
+  else if (!strcmp(key, "night"))    setNight(parseBool(val, night.on));
+  else if (!strcmp(key, "sleep"))    startSleep((uint16_t)constrain(atoi(val), 0, 600));
+  // ---- Klang ----
+  else if (!strcmp(key, "loudness")) setDspiFlag(dspi::REQ_SET_LOUDNESS, parseBool(val, st.loudness));
+  else if (!strcmp(key, "leveller")) setDspiFlag(dspi::REQ_SET_LEVELLER, parseBool(val, st.leveller));
+  else if (!strcmp(key, "loudint"))  setDspiFloat(dspi::REQ_SET_LOUDNESS_INT, 0, constrain(atof(val), 0.0, 200.0));
+  else if (!strcmp(key, "crossfeed")) { uint8_t u = 0; dspiLink.getU8(dspi::REQ_GET_CROSSFEED, 0, &u); setDspiU8(dspi::REQ_SET_CROSSFEED, 0, parseBool(val, u)); }
+  else if (!strcmp(key, "bypass"))    { uint8_t u = 0; dspiLink.getU8(dspi::REQ_GET_BYPASS, 0, &u);    setDspiU8(dspi::REQ_SET_BYPASS, 0, parseBool(val, u)); }
+  else if (!strcmp(key, "preamp"))   setDspiFloat(dspi::REQ_SET_PREAMP, 0, constrain(atof(val), -30.0, 12.0));
+  else if (!strcmp(key, "input"))    { setDspiU8(dspi::REQ_SET_INPUT_SOURCE, 0, constrain(atoi(val), 0, SRC_EDIT_MAX)); delay(200); pollSource(); }
+  // ---- Ausgaenge ----
+  else if (!strcmp(key, "outmute")  && parseOutput(val, o, rest)) {
+    uint8_t u = 0; dspiLink.getU8(dspi::REQ_GET_OUTPUT_MUTE, o, &u);
+    setDspiU8(dspi::REQ_SET_OUTPUT_MUTE, o, parseBool(rest, u));
+  }
+  else if (!strcmp(key, "outgain")  && parseOutput(val, o, rest)) setDspiFloat(dspi::REQ_SET_OUTPUT_GAIN, o, constrain(atof(rest), -40.0, 12.0));
+  else if (!strcmp(key, "outdelay") && parseOutput(val, o, rest)) setDspiFloat(dspi::REQ_SET_OUTPUT_DELAY, o, constrain(atof(rest), 0.0, 20.0));
+  // ---- Testton ----
+  else if (!strcmp(key, "tone")) {
+    buildToneChannels();
+    if (parseBool(val, tt.running)) { if (startTone()) toneFromWeb = true; } else stopTone();
+  }
+  else if (!strcmp(key, "tonesig"))   { tt.signal  = constrain(atoi(val), 0, 4); if (tt.running) sendToneConfig(); }
+  else if (!strcmp(key, "tonefreq"))  { tt.freqIdx = constrain(atoi(val), 0, 7); if (tt.running) sendToneConfig(); }
+  else if (!strcmp(key, "tonelevel")) { tt.level = constrain(atof(val), -60.0, 0.0); if (tt.running) sendToneConfig(); }
+  else if (!strcmp(key, "tonechan"))  { buildToneChannels(); tt.chan = constrain(atoi(val), 0, ttNumChan - 1); if (tt.running) sendToneConfig(); }
+  // ---- Presets ----
+  else if (!strcmp(key, "savepreset")) { int s = atoi(val) - 1; if (s < 0 || s > 9) return false; savePreset(s); }
+  // ---- Display ----
+  else if (!strcmp(key, "bright"))        { cfg.brightness = constrain(atoi(val), 10, 100); applyBrightness(); saveSettings(); }
+  else if (!strcmp(key, "standby"))       { cfg.standbyIdx = constrain(atoi(val), 0, 5); saveSettings(); }
+  else if (!strcmp(key, "standbybright")) { cfg.standbyBright = constrain(atoi(val), 0, 50); applyBrightness(); saveSettings(); }
+  else if (!strcmp(key, "nightlimit")) {
+    cfg.nightLimit = constrain(atoi(val), -50, 0); saveSettings();
+    if (night.on && st.volume > maxVolume()) setVolumeAbs(maxVolume());
+  }
+  else return false;
+  dirty = true;
+  return true;
+}
+
+// ----- Web: Zustand (schnell, alle 300 ms) -----
+void sendState() {
+  static char buf[2048];
+  Json j(buf, sizeof buf);
+  float shown = isnan(volTarget) ? st.volume : volTarget;
+  j.add("{");
+  j.boolean("online", st.online);
+  j.add("\"vol\":%.1f,\"min\":%.0f,\"max\":%.0f,", shown, VOL_MIN, maxVolume());
+  j.boolean("mute", st.mute);
+  j.add("\"preset\":%u,\"presets\":[", st.preset + 1);
+  bool first = true;
+  for (int s = 0; s < 10; s++) {
+    if (!(st.presetMask & (1u << s))) continue;
+    char esc[40]; jsonEscape(esc, sizeof esc, st.presetNames[s]);
+    j.add("%s{\"n\":%d,\"name\":\"%s\"}", first ? "" : ",", s + 1, esc);
+    first = false;
+  }
+  j.add("],");
+  j.str("presetName", st.presetName);
+  j.str("source", st.source);
+  j.boolean("night", night.on);
+  j.add("\"nightLimit\":%d,\"sleep\":%d,", (int)cfg.nightLimit, sleepRemainingMin());
+  j.boolean("sleepFading", sleepT.fading);
+  j.boolean("loudness", st.loudness);
+  j.boolean("leveller", st.leveller);
+  j.boolean("tone", tt.running);
+  j.str("toneErr", toneErr);
+  j.boolean("ap", apMode);
+  j.add("\"cpu\":%u,", (unsigned)max(st.cpu0, st.cpu1));
+  j.boolean("clip", (int32_t)(clipUntil - millis()) > 0);
+  j.str("fw", st.fw);
+  j.add("\"meters\":[");
+  for (int i = 0; i < numMeters; i++)
+    j.add("%s{\"l\":\"%s\",\"db\":%.1f,\"h\":%.1f}", i ? "," : "", meters[i].label, meters[i].lvl, meters[i].hold);
+  j.add("]}");
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", buf);
+}
+
+// ----- Web: alle Einstellungen (beim Laden und alle paar Sekunden) -----
+void sendConfig() {
+  static char buf[5120];
+  Json j(buf, sizeof buf);
+  float f; uint8_t u;
+  j.add("{");
+  if (st.online) {
+    j.add("\"loudint\":%.0f,", dspiLink.getFloat(dspi::REQ_GET_LOUDNESS_INT, &f) == dspi::ST_OK ? f : 100.0f);
+    j.boolean("crossfeed", dspiLink.getU8(dspi::REQ_GET_CROSSFEED, 0, &u) == dspi::ST_OK && u);
+    j.boolean("bypass", dspiLink.getU8(dspi::REQ_GET_BYPASS, 0, &u) == dspi::ST_OK && u);
+    j.add("\"preamp\":%.1f,", dspiLink.getFloat(dspi::REQ_GET_PREAMP, &f) == dspi::ST_OK ? f : 0.0f);
+    j.add("\"input\":%d,", dspiLink.getU8(dspi::REQ_GET_INPUT_SOURCE, 0, &u) == dspi::ST_OK ? u : 0);
+    j.add("\"outputs\":[");
+    bool first = true;
+    for (int o = 0; o < st.numOutputs && o < 16; o++) {
+      if (!(st.outEnabled & (1u << o))) continue;
+      uint8_t m = 0; float g = 0, d = 0;
+      dspiLink.getU8(dspi::REQ_GET_OUTPUT_MUTE, o, &m);
+      dspiLink.getFloat(dspi::REQ_GET_OUTPUT_GAIN, o, &g);
+      dspiLink.getFloat(dspi::REQ_GET_OUTPUT_DELAY, o, &d);
+      j.add("%s{\"n\":%d,\"mute\":%s,\"gain\":%.1f,\"delay\":%.1f}", first ? "" : ",", o + 1, m ? "true" : "false", g, d);
+      first = false;
+    }
+    j.add("],");
+    // Testton-Status direkt vom Generator (stoppt z. B. beim Preset-Wechsel)
+    uint8_t s[16]; uint16_t n = 0;
+    if (dspiLink.get(dspi::REQ_SIGGEN_GET_STATUS, 0, s, 16, &n) == dspi::ST_OK && n >= 2) tt.running = s[1] != 0;
+    readStatusInfo();
+  }
+  buildToneChannels();
+  j.add("\"tone\":{");
+  j.boolean("on", tt.running);
+  j.add("\"sig\":%u,\"freq\":%u,\"level\":%.0f,\"chan\":%u,\"chans\":[\"alle\"", tt.signal, tt.freqIdx, tt.level, tt.chan);
+  for (int i = 1; i < ttNumChan; i++) j.add(",\"Ausgang %d\"", ttChanOut[i] + 1);
+  j.add("]},");
+  j.add("\"slots\":[");
+  for (int s = 0; s < 10; s++) {
+    char esc[40]; jsonEscape(esc, sizeof esc, st.presetNames[s]);
+    j.add("%s{\"n\":%d,\"used\":%s,\"name\":\"%s\"}", s ? "," : "", s + 1, (st.presetMask & (1u << s)) ? "true" : "false", esc);
+  }
+  j.add("],");
+  {
+    int nIn = numInputChannels();
+    j.add("\"fs\":%lu,\"eqch\":[{\"ch\":0,\"name\":\"Eingang L\"},{\"ch\":1,\"name\":\"Eingang R\"}",
+          (unsigned long)(sinfo.rate ? sinfo.rate : 48000));
+    for (int o = 0; o < st.numOutputs && o < 16; o++)
+      if (st.outEnabled & (1u << o)) j.add(",{\"ch\":%d,\"name\":\"Ausgang %d\",\"out\":%d}", nIn + o, o + 1, o + 1);
+    j.add("],");
+  }
+  j.add("\"display\":{\"bright\":%u,\"standby\":%u,\"standbyBright\":%u,\"nightLimit\":%d},",
+        cfg.brightness, cfg.standbyIdx, cfg.standbyBright, (int)cfg.nightLimit);
+  j.add("\"net\":{");
+  j.boolean("ap", apMode);
+  j.str("apSsid", AP_SSID);
+  j.str("ssid", ncfg.ssid);
+  bool con = WiFi.status() == WL_CONNECTED;
+  j.str("ip", con ? WiFi.localIP().toString().c_str() : "");
+  j.add("\"rssi\":%d,", con ? WiFi.RSSI() : 0);
+  const char* reason = wifiReasonText(wifiReason);
+  j.str("wifiState", con ? "verbunden" : (!ncfg.ssid[0] ? "nicht eingerichtet" : (reason ? reason : "Fehler")));
+  j.str("host", DEVICE_NAME);
+  j.str("mqttHost", ncfg.mqttHost);
+  j.add("\"mqttPort\":%u,", ncfg.mqttPort);
+  j.str("mqttUser", ncfg.mqttUser);
+  j.boolean("mqttHasPass", ncfg.mqttPass[0] != 0);
+  j.str("mqttBase", ncfg.mqttBase);
+  j.boolean("mqttConnected", mqtt.connected(), false);
+  j.add("},\"status\":{");
+  j.str("fw", st.fw);
+  j.add("\"temp\":%.1f,\"cpu0\":%u,\"cpu1\":%u,\"rate\":%lu,\"buf\":%d,\"clk\":%lu,\"coreV\":%.2f,\"uptime\":%lu}}",
+        isnan(sinfo.tempC) ? 0.0f : sinfo.tempC, st.cpu0, st.cpu1, (unsigned long)sinfo.rate, sinfo.bufPct,
+        (unsigned long)(sinfo.clkHz / 1000000), isnan(sinfo.coreV) ? 0.0f : sinfo.coreV, (unsigned long)(millis() / 1000));
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", buf);
+}
+
+// ----- Web: WLAN-Scan (laeuft asynchron, die Seite fragt nach) -----
+void sendScan() {
+  int16_t n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_FAILED) { WiFi.scanNetworks(true); n = WIFI_SCAN_RUNNING; }
+  if (n == WIFI_SCAN_RUNNING) { web.send(200, "application/json", "{\"scanning\":true}"); return; }
+  static char buf[2048];
+  Json j(buf, sizeof buf);
+  j.add("{\"scanning\":false,\"nets\":[");
+  int shown = 0;
+  for (int i = 0; i < n && shown < 20; i++) {
+    String s = WiFi.SSID(i);
+    if (!s.length()) continue;
+    bool dup = false;  // gleiche SSID mehrfach (Mesh/Repeater) nur einmal zeigen
+    for (int k = 0; k < i; k++) if (WiFi.SSID(k) == s) { dup = true; break; }
+    if (dup) continue;
+    char esc[80]; jsonEscape(esc, sizeof esc, s.c_str());
+    j.add("%s{\"ssid\":\"%s\",\"rssi\":%d,\"ch\":%d,\"open\":%s}", shown ? "," : "", esc, WiFi.RSSI(i), WiFi.channel(i),
+          WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false");
+    shown++;
+  }
+  j.add("]}");
+  WiFi.scanDelete();
+  web.send(200, "application/json", buf);
+}
+
+// ----- Equalizer (parametrische Baender 0..9, Frequenzweiche 20..23 nur auf Ausgaengen) -----
+constexpr int EQ_BANDS = 10, XO_BASE = 20, XO_BANDS = 4;
+
+int numInputChannels() {  // Kanalindex: erst Eingaenge, dann Ausgaenge
+  int nIn = numChannels ? numChannels - st.numOutputs : 2;
+  return nIn < 2 ? 2 : nIn;
+}
+
+bool eqGet(uint8_t ch, uint8_t band, uint8_t param, uint8_t out[4]) {
+  uint16_t n = 0;
+  uint16_t wv = (uint16_t)(ch << 8) | (uint16_t)(band << 3) | param;
+  return dspiLink.get(dspi::REQ_GET_EQ_PARAM, wv, out, 4, &n) == dspi::ST_OK && n == 4;
+}
+
+// Ein Band lesen; Frequenz/Q/Gain nur, wenn das Band aktiv ist (spart Abfragen)
+EqBand readEqBand(uint8_t ch, uint8_t band) {
+  EqBand e; e.b = band;
+  uint8_t b[4] = {0};
+  e.t = eqGet(ch, band, 0, b) ? b[0] : 0;
+  if (e.t) {
+    if (eqGet(ch, band, 1, b)) memcpy(&e.f, b, 4);
+    if (eqGet(ch, band, 2, b)) memcpy(&e.q, b, 4);
+    if (eqGet(ch, band, 3, b)) memcpy(&e.g, b, 4);
+    if (eqGet(ch, band, 4, b)) e.byp = b[0] == 1;
+  }
+  return e;
+}
+
+bool writeEqBand(uint8_t ch, const EqBand& e) {
+  uint8_t pkt[16];
+  pkt[0] = ch; pkt[1] = e.b; pkt[2] = e.t; pkt[3] = e.byp ? 1 : 0;
+  memcpy(pkt + 4, &e.f, 4); memcpy(pkt + 8, &e.q, 4); memcpy(pkt + 12, &e.g, 4);
+  return dspiLink.set(dspi::REQ_SET_EQ_PARAM, 0, pkt, sizeof pkt) == dspi::ST_OK;
+}
+
+void eqBandJson(Json& j, uint8_t ch, uint8_t band, bool comma) {
+  EqBand e = readEqBand(ch, band);
+  j.add("%s{\"b\":%u,\"t\":%u,\"f\":%.1f,\"q\":%.3f,\"g\":%.2f,\"byp\":%s}", comma ? "," : "",
+        band, e.t, e.f, e.q, e.g, e.byp ? "true" : "false");
+}
+
+void sendEq() {
+  static char buf[3072];
+  Json j(buf, sizeof buf);
+  int ch = web.arg("ch").toInt();
+  int nIn = numInputChannels();
+  if (!st.online || ch < 0 || ch >= nIn + st.numOutputs) { web.send(400, "text/plain", "ungueltiger Kanal"); return; }
+  j.add("{\"ch\":%d,\"bands\":[", ch);
+  for (int b = 0; b < EQ_BANDS; b++) eqBandJson(j, ch, b, b > 0);
+  j.add("],\"xo\":[");
+  if (ch >= nIn) for (int b = 0; b < XO_BANDS; b++) eqBandJson(j, ch, XO_BASE + b, b > 0);
+  j.add("]}");
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", buf);
+}
+
+// /api/eqset?ch=..&b=..&t=..&f=..&q=..&g=..&byp=0|1[&ch2=..]  (ch2 = gekoppelter Partnerkanal)
+void handleEqSet() {
+  int nIn = numInputChannels(), nCh = nIn + st.numOutputs;
+  int b = web.arg("b").toInt(), t = web.arg("t").toInt();
+  bool xo = b >= XO_BASE && b < XO_BASE + XO_BANDS;
+  if (!st.online || (!(b >= 0 && b < EQ_BANDS) && !xo)) { web.send(400, "text/plain", "ungueltiges Band"); return; }
+  if (t < 0 || t > 63 || t == 11) { web.send(400, "text/plain", "ungueltiger Filtertyp"); return; }
+  float f = constrain(web.arg("f").toFloat(), 10.0f, 22000.0f);
+  float q = constrain(web.arg("q").toFloat(), 0.1f, 30.0f);
+  float g = constrain(web.arg("g").toFloat(), -24.0f, 24.0f);
+  uint8_t byp = web.arg("byp").toInt() == 1 ? 1 : 0;
+  int chans[2] = {(int)web.arg("ch").toInt(), web.hasArg("ch2") ? (int)web.arg("ch2").toInt() : -1};
+  bool ok = false;
+  for (int ch : chans) {
+    if (ch < 0 || ch >= nCh || (xo && ch < nIn)) continue;
+    uint8_t pkt[16];
+    pkt[0] = ch; pkt[1] = b; pkt[2] = t; pkt[3] = byp;
+    memcpy(pkt + 4, &f, 4); memcpy(pkt + 8, &q, 4); memcpy(pkt + 12, &g, 4);
+    ok |= dspiLink.set(dspi::REQ_SET_EQ_PARAM, 0, pkt, sizeof pkt) == dspi::ST_OK;
+  }
+  web.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "fehlgeschlagen");
+}
+
+void markWeb() { lastWebPoll = millis(); }
+
+void setupWeb() {
+  if (webStarted) return;
+  webStarted = true;
+  web.on("/", HTTP_GET, []() { markWeb(); web.send(200, "text/html; charset=utf-8", WEB_PAGE); });
+  web.on("/api/state", HTTP_GET, []() { markWeb(); lastWebMeters = millis(); sendState(); });
+  web.on("/api/config", HTTP_GET, []() { markWeb(); sendConfig(); });
+  web.on("/api/scan", HTTP_GET, []() { markWeb(); sendScan(); });
+  web.on("/api/eq", HTTP_GET, []() { markWeb(); sendEq(); });
+  web.on("/api/eqset", []() { markWeb(); handleEqSet(); });
+  web.on("/api/cmd", []() {
+    markWeb();
+    static const char* const keys[] = {
+      "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
+      "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
+      "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit"};
+    bool any = false;
+    for (const char* k : keys)
+      if (web.hasArg(k)) any |= handleCommand(k, web.arg(k).c_str());
+    if (!any) { web.send(400, "text/plain", "unbekannter Befehl oder DSPi offline"); return; }
+    sendState();
+  });
+  web.on("/api/wifi", HTTP_POST, []() {
+    markWeb();
+    String s = web.arg("ssid"), p = web.arg("pass");
+    if (!s.length() || s.length() > 32 || p.length() > 64) { web.send(400, "text/plain", "SSID fehlt oder zu lang"); return; }
+    if (!web.hasArg("keep")) strncpy(ncfg.pass, p.c_str(), sizeof ncfg.pass - 1);  // "keep" = altes Passwort behalten
+    strncpy(ncfg.ssid, s.c_str(), sizeof ncfg.ssid - 1);
+    saveNetCfg();
+    web.send(200, "text/plain", "gespeichert, Neustart");
+    restartAt = millis() + 1500;  // Antwort erst noch rausschicken
+  });
+  web.on("/api/mqtt", HTTP_POST, []() {
+    markWeb();
+    strncpy(ncfg.mqttHost, web.arg("host").c_str(), sizeof ncfg.mqttHost - 1);
+    strncpy(ncfg.mqttUser, web.arg("user").c_str(), sizeof ncfg.mqttUser - 1);
+    if (web.hasArg("pass") && web.arg("pass").length()) strncpy(ncfg.mqttPass, web.arg("pass").c_str(), sizeof ncfg.mqttPass - 1);
+    if (web.hasArg("clearpass")) ncfg.mqttPass[0] = 0;
+    String base = web.arg("base"); base.trim();
+    strncpy(ncfg.mqttBase, base.length() ? base.c_str() : "dspi", sizeof ncfg.mqttBase - 1);
+    ncfg.mqttPort = web.arg("port").toInt() > 0 ? web.arg("port").toInt() : 1883;
+    saveNetCfg();
+    mqtt.disconnect();
+    mqtt.setServer(ncfg.mqttHost, ncfg.mqttPort);
+    lastMqttTry = 0;
+    web.send(200, "text/plain", "gespeichert");
+  });
+  // Im Setup-Hotspot leitet jede unbekannte Adresse auf die Einrichtungsseite um.
+  // So oeffnen Handys das "Captive Portal" automatisch.
+  web.onNotFound([]() {
+    if (apMode) {
+      web.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+      web.send(302, "text/plain", "");
+    } else {
+      web.send(404, "text/plain", "nicht gefunden");
+    }
+  });
+  web.begin();
+}
+
+void setupOta() {
+  ArduinoOTA.setHostname(DEVICE_NAME);
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+  ArduinoOTA.onStart([]() {
+    otaActive = true;
+    if (tt.running) stopTone();
+    standby = false; applyBrightness();
+    spr.fillSprite(BG);
+    spr.setTextDatum(MC_DATUM); spr.setTextFont(4); spr.setTextColor(ACC, BG);
+    spr.drawString("Update ...", 160, 70);
+    spr.drawRoundRect(30, 100, 260, 14, 4, DIM);
+    spr.pushSprite(0, 0);
+  });
+  ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
+    static int lastPct = -1;
+    int pct = total ? (int)((uint64_t)done * 100 / total) : 0;
+    if (pct == lastPct) return;
+    lastPct = pct;
+    spr.fillRoundRect(30, 100, 260 * pct / 100, 14, 4, ACC);
+    spr.fillRect(120, 120, 80, 20, BG);
+    char t[8]; snprintf(t, sizeof t, "%d %%", pct);
+    spr.setTextDatum(MC_DATUM); spr.setTextFont(2); spr.setTextColor(TFT_LIGHTGREY, BG);
+    spr.drawString(t, 160, 130);
+    spr.pushSprite(0, 0);
+  });
+  ArduinoOTA.onEnd([]() {
+    spr.fillSprite(BG); spr.setTextDatum(MC_DATUM); spr.setTextFont(4); spr.setTextColor(ACC, BG);
+    spr.drawString("Fertig, Neustart", 160, 85); spr.pushSprite(0, 0);
+  });
+  ArduinoOTA.onError([](ota_error_t e) {
+    otaActive = false;
+    char t[32]; snprintf(t, sizeof t, "Update-Fehler %d", (int)e);
+    showToast(t); dirty = true;
+  });
+  ArduinoOTA.begin();               // startet auch mDNS mit DEVICE_NAME
+  MDNS.addService("http", "tcp", 80);
+}
+
+// ----- MQTT -----
+void mqttTopic(char* out, size_t n, const char* sub) { snprintf(out, n, "%s/%s", ncfg.mqttBase, sub); }
+
+void onMqtt(char* topic, uint8_t* payload, unsigned int len) {
+  char val[32];
+  len = min(len, (unsigned int)sizeof val - 1);
+  memcpy(val, payload, len); val[len] = 0;
+  char prefix[48]; mqttTopic(prefix, sizeof prefix, "set/");
+  size_t pl = strlen(prefix);
+  if (strncmp(topic, prefix, pl)) return;
+  handleCommand(topic + pl, val);
+}
+
+void mqttPublish(const char* sub, const char* val) {
+  char t[64]; mqttTopic(t, sizeof t, sub);
+  mqtt.publish(t, val, true);
+}
+
+struct MqttCache {
+  float vol = NAN;
+  int mute = -1, preset = -1, night = -1, sleep = -1, loud = -1, lev = -1, online = -1, clip = -1;
+  char src[40] = "\x01";
+  char pname[33] = "\x01";
+};
+MqttCache mqc;
+
+void pubBool(const char* sub, int& cached, bool now) {
+  if (cached != (int)now) { mqttPublish(sub, now ? "true" : "false"); cached = now; }
+}
+
+// Veroeffentlicht nur geaenderte Werte (retained), force = alles neu senden.
+void mqttPublishState(bool force) {
+  if (force) mqc = MqttCache();
+  char v[40];
+  if (isnan(mqc.vol) || fabsf(st.volume - mqc.vol) >= 0.05f) {
+    snprintf(v, sizeof v, "%.1f", st.volume); mqttPublish("volume", v); mqc.vol = st.volume;
+  }
+  pubBool("dspi_online", mqc.online, st.online);
+  pubBool("mute", mqc.mute, st.mute);
+  pubBool("night", mqc.night, night.on);
+  pubBool("loudness", mqc.loud, st.loudness);
+  pubBool("leveller", mqc.lev, st.leveller);
+  pubBool("clip", mqc.clip, (int32_t)(clipUntil - millis()) > 0);
+  if (mqc.preset != st.preset + 1) {
+    snprintf(v, sizeof v, "%d", st.preset + 1); mqttPublish("preset", v); mqc.preset = st.preset + 1;
+  }
+  if (strcmp(mqc.pname, st.presetName)) { mqttPublish("preset_name", st.presetName); strcpy(mqc.pname, st.presetName); }
+  if (strcmp(mqc.src, st.source)) { mqttPublish("source", st.source); strcpy(mqc.src, st.source); }
+  int sl = sleepRemainingMin();
+  if (mqc.sleep != sl) { snprintf(v, sizeof v, "%d", sl); mqttPublish("sleep", v); mqc.sleep = sl; }
+}
+
+void mqttLoop(uint32_t now) {
+  if (!ncfg.mqttHost[0]) return;
+  if (!mqtt.connected()) {
+    if (lastMqttTry && now - lastMqttTry < 30000) return;
+    lastMqttTry = now;
+    char will[64]; mqttTopic(will, sizeof will, "status");
+    bool ok = ncfg.mqttUser[0]
+      ? mqtt.connect(DEVICE_NAME, ncfg.mqttUser, ncfg.mqttPass, will, 0, true, "offline")
+      : mqtt.connect(DEVICE_NAME, will, 0, true, "offline");
+    if (!ok) return;
+    mqtt.publish(will, "online", true);
+    char sub[64]; mqttTopic(sub, sizeof sub, "set/#");
+    mqtt.subscribe(sub);
+    mqttPublishState(true);
+  }
+  mqtt.loop();
+  if (now - lastMqttPub > 500) { lastMqttPub = now; mqttPublishState(false); }
+}
+
+// ----- Setup-Hotspot (WLAN-Manager) -----
+void startSetupAP() {
+  if (apMode) return;
+  Serial.printf("Starte Setup-Hotspot \"%s\"\n", AP_SSID);
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false);
+  WiFi.mode(WIFI_AP_STA);   // STA bleibt an, damit der Netzwerk-Scan funktioniert
+  WiFi.softAP(AP_SSID, AP_PASSWORD[0] ? AP_PASSWORD : nullptr);
+  dns.start(53, "*", WiFi.softAPIP());
+  apMode = true;
+  apStart = millis();
+  setupWeb();
+  dirty = true;
+}
+
+void netSetup() {
+  loadNetCfg();
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+    uint8_t r = info.wifi_sta_disconnected.reason;
+    Serial.printf("WLAN getrennt, Grund %u (%s)\n", r, WiFi.disconnectReasonName((wifi_err_reason_t)r));
+    // 36 (STA_LEAVING) und 8 (ASSOC_LEAVE) loest der Treiber beim Neuverbinden selbst aus;
+    // die wuerden den eigentlichen Grund ueberschreiben.
+    if (r != 36 && r != 8) wifiReason = r;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+    wifiReason = 0;
+    Serial.printf("WLAN verbunden, IP %s\n", WiFi.localIP().toString().c_str());
+  }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+
+  WiFi.setHostname(DEVICE_NAME);
+  mqtt.setCallback(onMqtt);
+  mqtt.setBufferSize(512);
+  mqtt.setSocketTimeout(2);
+  // Verbindungsaufbau blockiert; bei nicht erreichbarem Broker sonst 3 s Haenger.
+  // Im LAN reicht ein kurzes Timeout locker. MQTT-Host am besten als IP eintragen.
+  mqttNet.setConnectionTimeout(800);
+  mqtt.setServer(ncfg.mqttHost, ncfg.mqttPort);
+
+  if (!ncfg.ssid[0]) { WiFi.mode(WIFI_STA); startSetupAP(); return; }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  Serial.printf("WLAN: verbinde mit \"%s\"\n", ncfg.ssid);
+  WiFi.begin(ncfg.ssid, ncfg.pass);   // verbindet im Hintergrund, blockiert nicht
+  staStart = millis();
+}
+
+void netLoop(uint32_t now) {
+  if (restartAt && (int32_t)(now - restartAt) >= 0) ESP.restart();
+
+  if (apMode) {
+    web.handleClient();
+    // Niemand richtet ein: nach 10 min neu starten und das gespeicherte WLAN erneut versuchen
+    if (ncfg.ssid[0] && now - apStart > 600000UL && WiFi.softAPgetStationNum() == 0) ESP.restart();
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    // Nach dem Einschalten 30 s Zeit fuer das gespeicherte WLAN, sonst Setup-Hotspot.
+    // Spaetere Aussetzer ueberbrueckt das automatische Neuverbinden.
+    if (!everConnected && staStart && now - staStart > 30000) startSetupAP();
+    return;
+  }
+  everConnected = true;
+  if (!netStarted) {
+    netStarted = true;
+    configTzTime(TIMEZONE, NTP_SERVER);
+    setupOta();
+    setupWeb();
+  }
+  ArduinoOTA.handle();
+  web.handleClient();
+  mqttLoop(now);
+}
+
+// ---------------- Equalizer am Display ------------------------------------
+// Drehen = Band waehlen. Kurz druecken = naechstes Feld (Typ > Frequenz > Q > Gain > An/Aus),
+// dort aendert Drehen den Wert (wirkt sofort). Lang druecken / BOOT = zurueck.
+EqBand eqB[EQ_BANDS + XO_BANDS];
+int eqN = EQ_BANDS, eqSelBand = 0;
+uint8_t eqCh = 0;
+EqField eqField = F_BAND;
+bool eqPending = false;
+uint32_t eqLastSend = 0, eqLastInput = 0, eqLastTurn = 0;
+float eqFs = 48000;
+char eqTitle[20] = "";
+
+static const uint16_t EQ_COL[EQ_BANDS + XO_BANDS] = {
+  0x05FF, 0xFCE1, 0x368B, 0xF9AB, 0xBAFE, 0xFEA1, 0x669F, 0xFB4C, 0x5E5F, 0xA42B, 0xE73C, 0xE73C, 0xE73C, 0xE73C};
+static const uint8_t PEQ_ORDER[] = {0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 8};
+static const char* const PEQ_NAMES[] = {"Aus", "Glocke", "Low-Shelf", "High-Shelf", "Tiefpass", "Hochpass",
+                                        "Notch", "Allpass", "Allpass 1.O.", "Low-Shelf 1.O.", "High-Shelf 1.O."};
+
+bool eqHasGain(uint8_t t) { return t == 1 || t == 2 || t == 3 || t == 9 || t == 10; }
+bool eqHasQ(uint8_t t) { return t >= 1 && t <= 7; }
+
+void eqTypeName(uint8_t t, char* o, size_t n) {
+  if (t <= 10) { snprintf(o, n, "%s", PEQ_NAMES[t]); return; }
+  if (t < 32 || t > 63) { snprintf(o, n, "Typ %u", t); return; }
+  const char* lh = (t & 1) ? "Hochpass" : "Tiefpass";
+  if (t < 40)      snprintf(o, n, "LR%d %s", ((t - 32) / 2 + 1) * 2, lh);
+  else if (t < 56) snprintf(o, n, "BW%d %s", (t - 40) / 2 + 1, lh);
+  else             snprintf(o, n, "Bessel%d %s", ((t - 56) / 2 + 1) * 2, lh);
+}
+
+// Betragsfrequenzgang eines Bandes in dB (RBJ-Biquads, Weichen analytisch genaehert)
+float eqBandDb(const EqBand& e, float f) {
+  uint8_t t = e.t;
+  if (!t || e.byp) return 0;
+  if (t >= 32) {
+    float x = (t & 1) ? e.f / f : f / e.f;
+    if (t < 40) { int k = ((t - 32) / 2 + 1) * 2; return 20 * log10f(1 / (1 + powf(x, k))); }
+    int n = t < 56 ? (t - 40) / 2 + 1 : ((t - 56) / 2 + 1) * 2;
+    return -10 * log10f(1 + powf(x, 2 * n));
+  }
+  if (t == 7 || t == 8) return 0;
+  float A = powf(10, e.g / 40);
+  if (t == 9 || t == 10) {
+    float A2 = A * A, x = f / e.f;
+    return 10 * log10f(t == 9 ? (x * x + A2) / (x * x + 1) : (A2 * x * x + 1) / (x * x + 1));
+  }
+  float w0 = 2 * PI * min(e.f, eqFs * 0.49f) / eqFs, cw = cosf(w0), sw = sinf(w0);
+  float al = sw / (2 * max(e.q, 0.05f));
+  float b0, b1, b2, a0, a1, a2;
+  switch (t) {
+    case 1: b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A; break;
+    case 2: { float sq = 2 * sqrtf(A) * al;
+      b0 = A * ((A + 1) - (A - 1) * cw + sq); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sq);
+      a0 = (A + 1) + (A - 1) * cw + sq; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sq; break; }
+    case 3: { float sq = 2 * sqrtf(A) * al;
+      b0 = A * ((A + 1) + (A - 1) * cw + sq); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sq);
+      a0 = (A + 1) - (A - 1) * cw + sq; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sq; break; }
+    case 4: b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; break;
+    case 5: b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; break;
+    case 6: b0 = 1; b1 = -2 * cw; b2 = 1; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; break;
+    default: return 0;
+  }
+  float w = 2 * PI * f / eqFs, c = cosf(w), s = sinf(w), c2 = cosf(2 * w), s2 = sinf(2 * w);
+  float nr = b0 + b1 * c + b2 * c2, ni = -(b1 * s + b2 * s2), dr = a0 + a1 * c + a2 * c2, di = -(a1 * s + a2 * s2);
+  return 10 * log10f(max(1e-12f, (nr * nr + ni * ni) / (dr * dr + di * di)));
+}
+
+// Partnerkanal fuer die Kopplung: Eingang L<->R, Ausgaenge 1<->2, 3<->4 ...
+int eqPartnerCh(int ch) {
+  if (!eqLink) return -1;
+  if (ch == 0) return 1;
+  if (ch == 1) return 0;
+  int nIn = numInputChannels(), o = ch - nIn, p = o ^ 1;
+  if (o < 0 || p >= st.numOutputs || !(st.outEnabled & (1u << p))) return -1;
+  return nIn + p;
+}
+
+void openEqScreen(uint8_t ch) {
+  int nIn = numInputChannels();
+  eqCh = ch;
+  if (ch < nIn) snprintf(eqTitle, sizeof eqTitle, "Eingang %s", ch == 0 ? "L" : "R");
+  else snprintf(eqTitle, sizeof eqTitle, "Ausgang %d", ch - nIn + 1);
+  uint8_t b[4]; uint16_t n = 0; uint32_t rate = 0;
+  if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&rate, b, 4);
+  eqFs = rate ? rate : 48000;
+  // Laden dauert einen Moment -> kurz anzeigen
+  spr.fillSprite(BG); spr.setTextDatum(MC_DATUM); spr.setTextFont(2); spr.setTextColor(TFT_LIGHTGREY, BG);
+  spr.drawString("Lade Equalizer ...", 160, 85); spr.pushSprite(0, 0);
+  eqN = 0;
+  for (int i = 0; i < EQ_BANDS; i++) eqB[eqN++] = readEqBand(ch, i);
+  if (ch >= nIn) for (int i = 0; i < XO_BANDS; i++) eqB[eqN++] = readEqBand(ch, XO_BASE + i);
+  eqSelBand = 0; eqField = F_BAND; eqPending = false;
+  eqLastInput = millis();
+  readDetents();
+  screen = SCR_EQ;
+  dirty = true;
+}
+
+void openEqFromMenu(Item& it) { openEqScreen((uint8_t)it.wVal); }
+
+void eqFlush() {
+  if (!eqPending) return;
+  const EqBand& e = eqB[eqSelBand];
+  writeEqBand(eqCh, e);
+  int p = eqPartnerCh(eqCh);
+  if (p >= 0) writeEqBand(p, e);
+  eqPending = false;
+  eqLastSend = millis();
+}
+
+void closeEqScreen() {
+  eqFlush();
+  screen = SCR_MENU;
+  enterPage(P_EQCH, 0, retSel[P_EQCH]);
+  menuLastInput = millis();
+  readDetents();
+}
+
+bool eqFieldUsable(EqField f, uint8_t t) {
+  switch (f) {
+    case F_TYPE: return true;
+    case F_FREQ: case F_ON: return t != 0;
+    case F_Q: return eqHasQ(t);
+    case F_GAIN: return eqHasGain(t);
+    default: return false;
+  }
+}
+
+void eqChangeValue(int d, uint32_t now) {
+  EqBand& e = eqB[eqSelBand];
+  bool fast = now - eqLastTurn < 60;
+  eqLastTurn = now;
+  switch (eqField) {
+    case F_TYPE: {
+      bool xo = e.b >= XO_BASE;
+      if (!xo) {
+        int n = sizeof PEQ_ORDER, idx = 0;
+        for (int i = 0; i < n; i++) if (PEQ_ORDER[i] == e.t) idx = i;
+        e.t = PEQ_ORDER[((idx + d) % n + n) % n];
+      } else {  // 0 = aus, dann 32..63
+        int idx = e.t >= 32 ? e.t - 31 : 0;
+        idx = ((idx + d) % 33 + 33) % 33;
+        e.t = idx ? idx + 31 : 0;
+      }
+      break;
+    }
+    case F_FREQ: e.f = constrain(roundf(e.f * powf(2.0f, d * (fast ? 4 : 1) / 12.0f)), 20.0f, 20000.0f); break;
+    case F_Q:    e.q = constrain(e.q * powf(1.1f, d * (fast ? 3 : 1)), 0.1f, 20.0f); break;
+    case F_GAIN: e.g = constrain(e.g + d * (fast ? 1.5f : 0.5f), -24.0f, 24.0f); break;
+    case F_ON:   if (d & 1) e.byp = !e.byp; break;
+    default: break;
+  }
+  eqPending = true;
+}
+
+void eqLoop(uint32_t now) {
+  int d = readDetents();
+  if (d) {
+    eqLastInput = now; lastActivity = now;
+    if (eqField == F_BAND) eqSelBand = constrain(eqSelBand + d, 0, eqN - 1);
+    else eqChangeValue(d, now);
+    dirty = true;
+  }
+  if (eqPending && now - eqLastSend > 80) eqFlush();
+
+  BtnEv e = btnEnc.poll();
+  if (e != EV_NONE) { eqLastInput = now; lastActivity = now; }
+  if (e == EV_SHORT) {
+    uint8_t t = eqB[eqSelBand].t;
+    EqField f = eqField;
+    do { f = (f == F_ON) ? F_BAND : (EqField)(f + 1); } while (f != F_BAND && !eqFieldUsable(f, t));
+    if (f == F_BAND) eqFlush();
+    eqField = f;
+    dirty = true;
+  } else if (e == EV_LONG) {
+    if (eqField != F_BAND) { eqFlush(); eqField = F_BAND; dirty = true; } else { closeEqScreen(); return; }
+  }
+  if (btnPrev.poll() == EV_SHORT) {
+    eqLastInput = now; lastActivity = now;
+    if (eqField != F_BAND) { eqFlush(); eqField = F_BAND; dirty = true; } else { closeEqScreen(); return; }
+  }
+  if (btnNext.poll() == EV_SHORT && eqField == F_BAND) {
+    eqLastInput = now; lastActivity = now;
+    eqSelBand = (eqSelBand + 1) % eqN; dirty = true;
+  }
+  if (now - eqLastInput > 60000) { closeEqScreen(); closeMenu(); }  // 1 min ohne Bedienung
+}
+
+void drawEqField(int x, int y, int w, const char* txt, bool active, bool usable, uint16_t col = TFT_WHITE) {
+  if (active) spr.fillRoundRect(x, y, w, 20, 4, ACC);
+  spr.setTextDatum(ML_DATUM);
+  spr.setTextColor(active ? BG : (usable ? col : DIM), active ? ACC : BG);
+  spr.drawString(usable ? txt : "--", x + 6, y + 10);
+}
+
+void drawEqScreen() {
+  spr.fillSprite(BG);
+  // Kopfzeile
+  spr.setTextFont(2);
+  spr.setTextDatum(TL_DATUM); spr.setTextColor(ACC, BG);
+  char t[40]; snprintf(t, sizeof t, "EQ  %s", eqTitle);
+  spr.drawString(t, 6, 3);
+  int p = eqPartnerCh(eqCh);
+  if (p >= 0) {
+    int nIn = numInputChannels();
+    if (eqCh < nIn) snprintf(t, sizeof t, "L+R gekoppelt");
+    else snprintf(t, sizeof t, "%d+%d gekoppelt", min((int)eqCh, p) - nIn + 1, max((int)eqCh, p) - nIn + 1);
+    spr.setTextDatum(TR_DATUM); spr.setTextColor(DIM, BG); spr.drawString(t, 314, 3);
+  }
+
+  // Diagramm
+  const int GY = 22, GH = 96;
+  float R = 12;
+  for (int i = 0; i < eqN; i++) if (eqB[i].t && !eqB[i].byp && eqHasGain(eqB[i].t)) R = max(R, fabsf(eqB[i].g) + 3);
+  R = min(24.0f, ceilf(R / 6) * 6);
+  auto xOf = [](float f) { return (int)(logf(f / 20.0f) / logf(1000.0f) * 319); };
+  auto fOf = [](int x) { return 20.0f * powf(1000.0f, x / 319.0f); };
+  auto yOf = [&](float db) { return (int)(GY + GH / 2 - db / R * (GH / 2 - 4)); };
+  for (float f : {100.0f, 1000.0f, 10000.0f}) spr.drawFastVLine(xOf(f), GY, GH, PANEL);
+  for (float db = -R; db <= R; db += 6) spr.drawFastHLine(0, yOf(db), 320, db == 0 ? DIM : PANEL);
+  spr.setTextFont(1); spr.setTextDatum(BL_DATUM); spr.setTextColor(DIM, BG);
+  spr.drawString("100", xOf(100) + 2, GY + GH - 1); spr.drawString("1k", xOf(1000) + 2, GY + GH - 1); spr.drawString("10k", xOf(10000) + 2, GY + GH - 1);
+  char rl[8]; snprintf(rl, sizeof rl, "+%d", (int)R); spr.setTextDatum(TL_DATUM); spr.drawString(rl, 2, GY + 1);
+
+  // Kurven: gewaehltes Band farbig, Summe weiss
+  const EqBand& sel = eqB[eqSelBand];
+  int px = -1, py = 0, sx = -1, sy = 0;
+  for (int x = 0; x < 320; x += 2) {
+    float f = fOf(x), tot = 0;
+    for (int i = 0; i < eqN; i++) tot += eqBandDb(eqB[i], f);
+    int y = constrain(yOf(tot), GY, GY + GH - 1);
+    if (sel.t && !sel.byp) {
+      int ys = constrain(yOf(eqBandDb(sel, f)), GY, GY + GH - 1);
+      if (sx >= 0) spr.drawLine(sx, sy, x, ys, EQ_COL[eqSelBand]);
+      sx = x; sy = ys;
+    }
+    if (px >= 0) { spr.drawLine(px, py, x, y, TFT_WHITE); spr.drawLine(px, py + 1, x, y + 1, TFT_WHITE); }
+    px = x; py = y;
+  }
+  // Baender als Punkte
+  for (int i = 0; i < eqN; i++) {
+    const EqBand& e = eqB[i];
+    if (!e.t) continue;
+    int x = constrain(xOf(e.f), 3, 316), y = constrain(yOf(eqHasGain(e.t) ? e.g : 0), GY + 3, GY + GH - 4);
+    uint16_t c = e.byp ? DIM : EQ_COL[i];
+    if (i == eqSelBand) { spr.fillCircle(x, y, 6, c); spr.drawCircle(x, y, 7, TFT_WHITE); }
+    else spr.fillCircle(x, y, 3, c);
+  }
+
+  // Werte des gewaehlten Bandes
+  const int Y1 = 122, Y2 = 144;
+  spr.setTextFont(2);
+  char bl[8];
+  if (sel.b >= XO_BASE) snprintf(bl, sizeof bl, "W%d", sel.b - XO_BASE + 1); else snprintf(bl, sizeof bl, "B%d", sel.b + 1);
+  if (eqField == F_BAND) spr.drawRoundRect(4, Y1, 40, 20, 4, ACC);
+  spr.setTextDatum(MC_DATUM); spr.setTextColor(EQ_COL[eqSelBand], BG); spr.drawString(bl, 24, Y1 + 10);
+  char v[24];
+  eqTypeName(sel.t, v, sizeof v);
+  drawEqField(50, Y1, 200, v, eqField == F_TYPE, true);
+  drawEqField(256, Y1, 60, sel.byp ? "AUS" : "AN", eqField == F_ON, sel.t != 0, sel.byp ? DIM : ACC);
+  if (sel.f >= 1000) snprintf(v, sizeof v, "%.2f kHz", sel.f / 1000); else snprintf(v, sizeof v, "%.0f Hz", sel.f);
+  drawEqField(4, Y2, 110, v, eqField == F_FREQ, sel.t != 0);
+  snprintf(v, sizeof v, "Q %.2f", sel.q);
+  drawEqField(120, Y2, 86, v, eqField == F_Q, eqHasQ(sel.t));
+  snprintf(v, sizeof v, "%+.1f dB", sel.g);
+  drawEqField(212, Y2, 104, v, eqField == F_GAIN, eqHasGain(sel.t));
+
+  spr.setTextFont(1); spr.setTextDatum(BL_DATUM); spr.setTextColor(DIM, BG);
+  spr.drawString(eqField == F_BAND ? "Drehen: Band   Druck: bearbeiten   lang: zurueck"
+                                   : "Drehen: Wert   Druck: weiter   lang: fertig", 6, 169);
+  spr.pushSprite(0, 0);
+}
+
+// ---------------- Anzeige -------------------------------------------------
+void drawHeader() {
+  spr.setTextDatum(TL_DATUM);
+  spr.setTextColor(ACC, BG);
+  spr.setTextFont(2);
+  char line[48];
+  if (st.presetName[0]) snprintf(line, sizeof line, "P%u  %s", st.preset + 1, st.presetName);
+  else snprintf(line, sizeof line, "Preset %u", st.preset + 1);
+  spr.drawString(line, 8, 6);
+  for (int i = 0; i < 10; i++) {
+    int x = 320 - 10 - (9 - i) * 12, y = 13;
+    if (i == st.preset) spr.fillCircle(x, y, 4, ACC);
+    else if (st.presetMask & (1u << i)) spr.drawCircle(x, y, 4, TFT_LIGHTGREY);
+    else spr.drawCircle(x, y, 2, DIM);
+  }
+}
+
+// Lautstaerkebalken mit leichtem Farbverlauf: kuehl bei leise, warm Richtung 0 dB.
+// Die Farbe haengt an der Position, der Balken legt den Verlauf also nur frei.
+uint16_t rgb565(int r, int g, int b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
+uint16_t volGradient(float t) {
+  static const float pos[] = {0.00f, 0.55f, 0.80f, 0.93f, 1.00f};
+  static const uint8_t col[][3] = {{30, 90, 200}, {0, 190, 255}, {50, 215, 170}, {235, 200, 60}, {250, 120, 50}};
+  int i = 0;
+  while (i < 3 && t > pos[i + 1]) i++;
+  float f = constrain((t - pos[i]) / (pos[i + 1] - pos[i]), 0.0f, 1.0f);
+  return rgb565(col[i][0] + (col[i + 1][0] - col[i][0]) * f,
+                col[i][1] + (col[i + 1][1] - col[i][1]) * f,
+                col[i][2] + (col[i + 1][2] - col[i][2]) * f);
+}
+void drawVolumeBar(int x0, int y0, int W, int H, int w) {
+  const int r = 4;
+  spr.drawRoundRect(x0, y0, W, H, r, DIM);
+  for (int c = 0; c < w; c++) {
+    int d = min(c, w - 1 - c);   // Abstand zum naechsten Ende -> runde Enden
+    int inset = 0;
+    if (d < r) { float k = r - d - 0.5f; inset = (int)roundf(r - sqrtf(r * r - k * k)); }
+    uint16_t col = st.mute ? DIM : volGradient((float)c / (W - 1));
+    spr.drawFastVLine(x0 + c, y0 + inset, H - 2 * inset, col);
+  }
+  if (night.on) {  // Markierung fuer das Nacht-Limit
+    float f = (constrain((float)cfg.nightLimit, BAR_MIN, VOL_MAX) - BAR_MIN) / (VOL_MAX - BAR_MIN);
+    int x = x0 + (int)(f * (W - 1));
+    spr.drawFastVLine(x, y0 - 3, H + 6, TFT_WHITE);
+  }
+}
+
+// Pegelbalken im Bereich x0..x0+w, y0..y0+h
+void drawMeters(int x0, int y0, int w, int h) {
+  if (!numMeters) return;
+  const int gap = 2, groupGap = 6;
+  int nOut = numMeters - 2;
+  int avail = w - gap * (numMeters - 1) - (nOut > 0 ? groupGap - gap : 0);
+  int bw = constrain(avail / numMeters, 3, 12);
+  int total = bw * numMeters + gap * (numMeters - 1) + (nOut > 0 ? groupGap - gap : 0);
+  int x = x0 + (w - total);  // rechtsbuendig
+  auto yOf = [&](float db) {
+    float f = (constrain(db, METER_FLOOR_DB, 0.0f) - METER_FLOOR_DB) / -METER_FLOOR_DB;
+    return y0 + h - (int)(f * h);
+  };
+  int yYel = yOf(-12), yRed = yOf(-3);
+  spr.setTextFont(1);
+  spr.setTextDatum(TC_DATUM);
+  for (int i = 0; i < numMeters; i++) {
+    if (i == 2) x += groupGap - gap;
+    const Meter& m = meters[i];
+    spr.fillRect(x, y0, bw, h, PANEL);
+    int yl = yOf(m.lvl);
+    if (yl < y0 + h) {
+      // gruen / gelb / rot je nach Hoehe
+      int top = yl, bot = y0 + h;
+      if (bot > yYel) spr.fillRect(x, max(top, yYel), bw, bot - max(top, yYel), M_GREEN);
+      if (top < yYel) spr.fillRect(x, max(top, yRed), bw, yYel - max(top, yRed), M_YELLOW);
+      if (top < yRed) spr.fillRect(x, top, bw, yRed - top, M_RED);
+    }
+    if (m.hold > METER_FLOOR_DB + 1) {
+      int yh = yOf(m.hold);
+      spr.fillRect(x, yh, bw, 2, m.hold > -0.1f ? M_RED : TFT_WHITE);
+    }
+    spr.setTextColor(i < 2 ? TFT_LIGHTGREY : ACC, BG);
+    spr.drawString(m.label, x + bw / 2, y0 + h + 3);
+    x += bw + gap;
+  }
+}
+
+void drawStandby() {
+  spr.fillSprite(BG);
+  struct tm t;
+  char v[16];
+  if (st.mute) snprintf(v, sizeof v, "MUTE"); else snprintf(v, sizeof v, "%.1f dB", st.volume);
+  spr.setTextDatum(MC_DATUM);
+  if (timeValid(&t)) {
+    char clk[8]; strftime(clk, sizeof clk, "%H:%M", &t);
+    spr.setTextFont(7);
+    spr.setTextColor(DIM, BG);
+    spr.drawString(clk, 160, 70);
+    spr.setTextFont(2);
+    spr.setTextColor(0x2945, BG);
+    char line[56]; snprintf(line, sizeof line, "%s   %s", st.presetName, v);
+    spr.drawString(line, 160, 128);
+  } else {
+    spr.setTextFont(4);
+    spr.setTextColor(DIM, BG);
+    spr.drawString(v, 160, 85);
+  }
+  int rem = sleepRemainingMin();
+  if (rem) {
+    char s[24]; snprintf(s, sizeof s, "Sleep %d min", rem);
+    spr.setTextFont(1); spr.setTextColor(0x2945, BG); spr.drawString(s, 160, 155);
+  }
+  spr.pushSprite(0, 0);
+}
+
+void drawMain() {
+  spr.fillSprite(BG);
+  drawHeader();
+
+  if (!st.online) {
+    spr.setTextDatum(MC_DATUM);
+    spr.setTextColor(TFT_ORANGE, BG);
+    spr.setTextFont(4);
+    spr.drawString("DSPi nicht erreichbar", 160, 80);
+    spr.setTextFont(2);
+    spr.setTextColor(TFT_LIGHTGREY, BG);
+    spr.drawString("UART an GP4/GP5 aktiviert? TX/RX gekreuzt?", 160, 112);
+    spr.pushSprite(0, 0);
+    return;
+  }
+
+  // Quelle / Format links, Nachtmodus und Sleep-Timer rechts
+  spr.setTextDatum(TL_DATUM);
+  spr.setTextFont(2);
+  spr.setTextColor(TFT_LIGHTGREY, BG);
+  spr.drawString(st.source, 8, 26);
+  char badge[32] = "";
+  int rem = sleepRemainingMin();
+  if (night.on && rem) snprintf(badge, sizeof badge, "Nacht  Sleep %d'", rem);
+  else if (night.on) snprintf(badge, sizeof badge, "Nacht");
+  else if (rem) snprintf(badge, sizeof badge, "Sleep %d min", rem);
+  else if (sleepT.fading) snprintf(badge, sizeof badge, "blendet aus");
+  if (apMode) snprintf(badge, sizeof badge, "WLAN-Setup");
+  if (badge[0]) {
+    spr.setTextDatum(TR_DATUM);
+    spr.setTextColor(ACC, BG);
+    spr.drawString(badge, 312, 26);
+  }
+
+  float shown = isnan(volTarget) ? st.volume : volTarget;
+
+  // Grosse Lautstaerke (linker Bereich)
+  const int cx = 108, cy = 78;
+  spr.setTextDatum(MC_DATUM);
+  if (st.mute || shown <= -128.0f) {
+    spr.setTextColor(TFT_RED, BG);
+    spr.setTextFont(4);
+    spr.setTextSize(2);
+    spr.drawString("MUTE", cx, cy);
+    spr.setTextSize(1);
+  } else {
+    spr.setTextColor(TFT_WHITE, BG);
+    spr.setTextFont(7);  // 7-Segment-Font, nur Ziffern . - :
+    char v[12]; snprintf(v, sizeof v, "%.1f", shown);
+    int tw = spr.textWidth(v, &fonts::Font7);
+    spr.drawString(v, cx, cy);
+    spr.setTextFont(2);
+    spr.setTextColor(TFT_LIGHTGREY, BG);
+    spr.setTextDatum(BL_DATUM);
+    spr.drawString("dB", cx + tw / 2 + 4, cy + 24);
+  }
+
+  // Pegelanzeige (rechter Bereich)
+  drawMeters(222, 48, 90, 64);
+
+  // Lautstaerkebalken
+  float f = (constrain(shown, BAR_MIN, VOL_MAX) - BAR_MIN) / (VOL_MAX - BAR_MIN);
+  drawVolumeBar(10, 130, 300, 12, (int)(f * 300));
+
+  // Fusszeile: Uhrzeit (sonst Firmware) links, CPU rechts
+  spr.setTextDatum(BL_DATUM);
+  spr.setTextFont(1);
+  spr.setTextColor(DIM, BG);
+  struct tm t;
+  if (apMode) {
+    char a[48]; snprintf(a, sizeof a, "WLAN %s  ->  %s", AP_SSID, WiFi.softAPIP().toString().c_str());
+    spr.setTextColor(ACC, BG); spr.drawString(a, 10, 166); spr.setTextColor(DIM, BG);
+  }
+  else if (timeValid(&t)) { char clk[8]; strftime(clk, sizeof clk, "%H:%M", &t); spr.drawString(clk, 10, 166); }
+  else spr.drawString(st.fw, 10, 166);
+  char r[32]; snprintf(r, sizeof r, "CPU %u%%  %s", (unsigned)max(st.cpu0, st.cpu1), USE_MASTER_VOLUME ? "Master" : "User");
+  spr.setTextDatum(BR_DATUM);
+  spr.drawString(r, 310, 166);
+
+  // Clip-Warnung: roter Rand blinkt
+  uint32_t now = millis();
+  if ((int32_t)(clipUntil - now) > 0 && (now / 150) % 2 == 0) {
+    for (int i = 0; i < 3; i++) spr.drawRect(i, i, 320 - 2 * i, 170 - 2 * i, M_RED);
+  }
+
+  spr.pushSprite(0, 0);
+}
+
+void drawMenu() {
+  spr.fillSprite(BG);
+  spr.setTextDatum(TL_DATUM);
+  spr.setTextFont(2);
+  spr.setTextColor(ACC, BG);
+  char title[32];
+  if (page == P_MAIN) snprintf(title, sizeof title, "Menue");
+  else if (page == P_OUTPUT) snprintf(title, sizeof title, "Menue > Ausgang %u", pageOut + 1);
+  else snprintf(title, sizeof title, "Menue > %s", PAGE_TITLE[page]);
+  spr.drawString(title, 8, 6);
+  spr.setTextDatum(TR_DATUM);
+  if (toast[0]) {
+    spr.setTextColor(TFT_WHITE, BG);
+    spr.drawString(toast, 312, 6);
+  } else if (tt.running) {
+    spr.setTextColor(M_RED, BG);
+    spr.drawString("Testton laeuft", 312, 6);
+  } else if (page != P_STATUS) {
+    spr.setTextColor(DIM, BG);
+    spr.drawString(menuEdit ? "Druck = OK, lang = Abbruch" : "lang = zurueck", 312, 6);
+  }
+
+  const int rows = 5, rowH = 26, y0 = 30;
+  if (menuSel < menuTop) menuTop = menuSel;
+  if (menuSel >= menuTop + rows) menuTop = menuSel - rows + 1;
+
+  for (int r = 0; r < rows; r++) {
+    int i = menuTop + r;
+    if (i >= numItems) break;
+    const Item& it = items[i];
+    int y = y0 + r * rowH;
+    bool sel = (i == menuSel);
+    if (sel) {
+      spr.fillRoundRect(4, y, 304, rowH - 3, 4, PANEL);
+      spr.fillRect(4, y + 3, 3, rowH - 9, ACC);
+    }
+    spr.setTextFont(2);
+    spr.setTextDatum(ML_DATUM);
+    spr.setTextColor(sel ? TFT_WHITE : TFT_LIGHTGREY, sel ? PANEL : BG);
+    spr.drawString(it.name, 14, y + rowH / 2 - 1);
+
+    if (it.kind != K_BACK) {
+      char v[28]; formatValue(it, v, sizeof v);
+      uint16_t col = it.kind == K_INFO ? TFT_WHITE : TFT_LIGHTGREY;
+      if (it.kind == K_TOGGLE && it.ok) col = it.val ? ACC : DIM;
+      if (sel && menuEdit) {
+        col = ACC;
+        char e[32]; snprintf(e, sizeof e, "< %s >", v); strcpy(v, e);
+      }
+      spr.setTextDatum(MR_DATUM);
+      spr.setTextColor(col, sel ? PANEL : BG);
+      spr.drawString(v, 300, y + rowH / 2 - 1);
+    }
+  }
+
+  // Scrollbalken
+  if (numItems > rows) {
+    int trackH = rows * rowH - 3;
+    int barH = max(10, trackH * rows / numItems);
+    int barY = y0 + (trackH - barH) * menuTop / (numItems - rows);
+    spr.fillRect(313, y0, 3, trackH, PANEL);
+    spr.fillRect(313, barY, 3, barH, DIM);
+  }
+  spr.pushSprite(0, 0);
+}
+
+void drawUi() {
+  if (otaActive) return;
+  if (standby) {
+    if (cfg.standbyBright) drawStandby();
+    return;
+  }
+  if (screen == SCR_MENU) drawMenu();
+  else if (screen == SCR_EQ) drawEqScreen();
+  else drawMain();
+}
+
+// ---------------- Setup / Loop --------------------------------------------
+void setup() {
+  pinMode(PIN_LCD_POWER, OUTPUT); digitalWrite(PIN_LCD_POWER, HIGH);
+  Serial.begin(115200);
+  Serial1.begin(DSPI_BAUD, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
+
+  pinMode(PIN_ENC_A, INPUT_PULLUP);
+  pinMode(PIN_ENC_B, INPUT_PULLUP);
+  pinMode(PIN_ENC_SW, INPUT_PULLUP);
+  pinMode(PIN_KEY_NEXT, INPUT_PULLUP);
+  pinMode(PIN_KEY_PREV, INPUT_PULLUP);
+  attachInterrupt(PIN_ENC_A, encIsr, CHANGE);
+  attachInterrupt(PIN_ENC_B, encIsr, CHANGE);
+
+  prefs.begin("dspi-bt", false);
+  loadSettings();
+
+  tft.init();
+  tft.setRotation(1);  // quer, USB rechts; 3 = um 180 Grad gedreht
+  tft.fillScreen(TFT_BLACK);
+  applyBrightness();
+  spr.setColorDepth(16);
+  spr.createSprite(320, 170);
+
+  netSetup();
+  st.online = connectDspi();
+  lastActivity = millis();
+  drawUi();
+}
+
+void loop() {
+  static uint32_t lastState = 0, lastSource = 0, lastSend = 0, lastTurn = 0, lastRetry = 0, lastStandbyDraw = 0;
+  uint32_t now = millis();
+
+  netLoop(now);
+  if (otaActive) return;
+  // millis() statt now: lastWebPoll wird in netLoop() gesetzt und kann daher juenger als now sein
+  if (tt.running && toneFromWeb && (int32_t)(millis() - lastWebPoll) > 10000) { stopTone(); toneFromWeb = false; dirty = true; }
+  if (!tt.running) toneFromWeb = false;
+
+  if (!st.online) {
+    screen = SCR_MAIN;
+    if (standby) wake();
+    readDetents();
+    if (now - lastRetry > 1000) {
+      lastRetry = now;
+      if ((st.online = connectDspi())) dirty = true;
+    }
+    if (dirty) { drawUi(); dirty = false; }
+    return;
+  }
+
+  // ---- Standby: erste Bedienung weckt nur das Display ----
+  if (standby) {
+    bool input = readDetents() != 0;
+    if (btnEnc.poll() != EV_NONE) input = true;
+    if (btnNext.poll() != EV_NONE) input = true;
+    if (btnPrev.poll() != EV_NONE) input = true;
+    if (input) { cancelSleepFadeOnInput(); wake(); }
+    sleepLoop(now);
+    if (now - lastMeterPoll >= METER_POLL_MS && (int32_t)(millis() - lastWebMeters) < 3000) pollMeters();
+    if (now - lastState > STATE_POLL_MS * 2) { lastState = now; pollState(); }
+    if (now - lastStandbyDraw > 1000 || dirty) { lastStandbyDraw = now; dirty = false; drawUi(); }
+    return;
+  }
+
+  uint16_t sbMin = STANDBY_MIN[cfg.standbyIdx];
+  bool idle = sbMin && (int32_t)(millis() - lastActivity) > (int32_t)(sbMin * 60000UL) && !tt.running;
+
+  if (screen == SCR_EQ) {
+    eqLoop(now);
+    sleepLoop(now);
+    if (idle && screen == SCR_EQ) { closeEqScreen(); closeMenu(); enterStandby(); }
+    if (dirty) { drawUi(); dirty = false; }
+    return;
+  }
+
+  if (screen == SCR_MENU) {
+    uint32_t before = menuLastInput;
+    menuLoop(now);
+    if (menuLastInput != before) lastActivity = now;
+    sleepLoop(now);
+    if (idle && screen == SCR_MENU) { closeMenu(); enterStandby(); }
+    if (dirty) { drawUi(); dirty = false; }
+    return;
+  }
+
+  // Encoder -> Ziel-Lautstaerke
+  int d = readDetents();
+  if (d) {
+    lastActivity = now;
+    cancelSleepFadeOnInput();
+    float step = (now - lastTurn < 40) ? 3.0f : 1.0f;  // einfache Beschleunigung
+    lastTurn = now;
+    float base = isnan(volTarget) ? st.volume : volTarget;
+    if (base < VOL_MIN) base = VOL_MIN;               // aus -128 (Mute-Sentinel) zurueck
+    volTarget = constrain(roundf(base) + d * step, VOL_MIN, maxVolume());
+    dirty = true;
+  }
+
+  // Gedrosselt senden (max. ~30/s), jeweils den neuesten Wert
+  if (!isnan(volTarget)) {
+    if (volTarget != volSent && now - lastSend > 30) {
+      lastSend = now;
+      if (sendVolume(volTarget)) {
+        volSent = volTarget;
+        st.volume = volTarget;
+      } else {
+        st.online = false; dirty = true;
+      }
+    }
+    if (volTarget == volSent && now - lastTurn > 400) { volTarget = NAN; volSent = NAN; }
+  }
+
+  BtnEv e = btnEnc.poll();
+  if (e != EV_NONE) lastActivity = now;
+  if (e == EV_SHORT) {
+    softMute(!st.mute);
+  } else if (e == EV_LONG) {
+    openMenu();
+    return;
+  }
+  if (btnNext.poll() == EV_SHORT) { lastActivity = now; stepPreset(+1); }
+  if (btnPrev.poll() == EV_SHORT) { lastActivity = now; stepPreset(-1); }
+
+  sleepLoop(now);
+  if (now - lastMeterPoll >= METER_POLL_MS) pollMeters();
+  if (isnan(volTarget) && now - lastState > STATE_POLL_MS) { lastState = now; pollState(); }
+  if (now - lastSource > SOURCE_POLL_MS) { lastSource = now; pollSource(); }
+  if (idle) enterStandby();
+
+  if (dirty) { drawUi(); dirty = false; }
+}
