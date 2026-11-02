@@ -46,6 +46,8 @@ button{cursor:pointer}
 button:active{transform:scale(.97)}
 button.on{background:var(--acc);color:#001018;border-color:var(--acc);font-weight:600}
 button.mute.on{background:var(--red);border-color:var(--red);color:#fff}
+button.play{min-width:52px}
+button.play.on{background:var(--acc);color:#001018;border-color:var(--acc)}
 button.pri{background:var(--acc);color:#001018;border-color:var(--acc);font-weight:600}
 .grow{flex:1}
 h2{font-size:12px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;margin:0}
@@ -120,7 +122,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="badges" id="badges"></div>
   <div class="volrow"><div class="vol" id="vol">--<small>dB</small></div><div class="meters" id="meters"></div></div>
   <div class="slider"><input type="range" id="slider" min="-60" max="0" step="0.5"><div class="shade" id="shade"></div><div class="limit" id="limit"></div></div>
-  <div class="btns"><button id="down">&minus;</button><button class="mute grow" id="mute">Mute</button><button id="up">+</button></div>
+  <div class="btns"><button id="down">&minus;</button><button class="mute grow" id="mute">Mute</button><button class="play" id="mplay" title="Radio Play/Stopp">&#9654;</button><button id="up">+</button></div>
 </div>
 
 <div class="card" id="radiocard"><div class="top"><h2>Radio</h2><button class="sw" id="radioon"></button></div>
@@ -309,10 +311,12 @@ function renderRadio(r){setSw($('radioon'),r.on);
   $('rname').textContent=r.name||'–';$('rtitle').textContent=r.on?(r.title||''):'';
   const rs=$('rstate');rs.classList.toggle('err',!!r.err);
   rs.textContent=!r.on?'aus':r.err?r.err:(r.state+(r.codec?'  ·  '+r.codec:'')+(r.state==='spielt'?'  ·  Puffer '+r.buf+' %':''));
-  $('rplay').textContent=r.on?'Stopp':'Abspielen';$('rplay').classList.toggle('on',r.on);
+  $('rplay').textContent=r.on?'Stopp':'Abspielen';
+  const mp=$('mplay');mp.innerHTML=r.on?'&#9632;':'&#9654;';mp.classList.toggle('on',r.on);mp.title=r.on?'Radio stoppen':'Radio abspielen';$('rplay').classList.toggle('on',r.on);
   qa('#stations button').forEach(b=>b.classList.toggle('on',r.on&&+b.dataset.st===r.st))}
 $('radioon').onclick=()=>{const on=!$('radioon').classList.contains('on');setSw($('radioon'),on);cmd('radio='+(on?1:0))};
 $('rplay').onclick=()=>cmd('radio=toggle');
+$('mplay').onclick=()=>cmd('radio=toggle');
 $('rprev').onclick=()=>cmd('radiostep=-1');
 $('rnext').onclick=()=>cmd('radiostep=1');
 $('rauto').onclick=()=>{$('rauto').classList.toggle('on');cmd('radioauto='+($('rauto').classList.contains('on')?1:0))};

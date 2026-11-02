@@ -547,6 +547,16 @@ void radioService(uint32_t now) {
   }
 }
 
+// Radio-Symbol: Play-Dreieck wenn das Radio laeuft (blinkt beim Verbinden/Puffern,
+// orange bei Fehler), sonst ein gedimmtes Stopp-Quadrat. (x, cy) = linke Kante, Mitte.
+void drawRadioIcon(int x, int cy) {
+  if (!radioP.on()) { spr.fillRect(x + 1, cy - 4, 8, 8, DIM); return; }
+  radio::State rs = radioP.state();
+  uint16_t col = rs == radio::ERROR ? TFT_ORANGE : ACC;
+  bool show = rs == radio::PLAYING || rs == radio::ERROR || (millis() / 400) % 2;
+  if (show) spr.fillTriangle(x, cy - 5, x, cy + 5, x + 9, cy, col);
+}
+
 // Text in ein Feld zeichnen; ist er zu lang, laeuft er als Lauftext durch.
 void drawMarquee(const char* t, int x, int y, int w, uint16_t col) {
   spr.setTextFont(2);
@@ -2081,16 +2091,17 @@ void drawMain() {
   spr.setTextFont(2);
   spr.setTextColor(TFT_LIGHTGREY, BG);
   bool radioShown = radioP.on();
+  drawRadioIcon(8, 34);
   if (radioShown) {
     char rl[48];
     if (radioP.state() == radio::PLAYING) snprintf(rl, sizeof rl, "Radio  %s", radioP.stationName(radioP.current()));
     else if (radioP.state() == radio::ERROR) { char e[40]; radioP.error(e, sizeof e); snprintf(rl, sizeof rl, "Radio  %s", e); }
     else snprintf(rl, sizeof rl, "Radio  %s", radioP.stateText());
     spr.setTextColor(radioP.state() == radio::ERROR ? TFT_ORANGE : ACC, BG);
-    spr.drawString(rl, 8, 26);
+    spr.drawString(rl, 22, 26);
     spr.setTextColor(TFT_LIGHTGREY, BG);
   } else {
-    spr.drawString(st.source, 8, 26);
+    spr.drawString(st.source, 22, 26);
   }
   char badge[32] = "";
   int rem = sleepRemainingMin();
