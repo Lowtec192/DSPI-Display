@@ -368,6 +368,10 @@ bool connectDspi() {
 void pollState() {
   float v; uint8_t m;
   if (dspiLink.getFloat(REQ_GET_VOL, &v) != dspi::ST_OK) { st.online = false; dirty = true; return; }
+  if (!isfinite(v)) {   // DSPi meldet ungueltige Lautstaerke (z. B. frueher per MQTT gesetzt) -> reparieren
+    Serial.println("DSPi meldet ungueltige Lautstaerke, setze -40 dB");
+    v = -40.0f; sendVolume(v);
+  }
   if (isnan(volTarget) && !sleepT.fading && v != st.volume) { st.volume = v; dirty = true; }
   if (dspiLink.getU8(dspi::REQ_GET_USER_MUTE, 0, &m) == dspi::ST_OK && (bool)m != st.mute) {
     st.mute = m; dirty = true;
@@ -421,7 +425,7 @@ void loadPreset(uint8_t s) {
     delay(150);  // Laden laeuft verzoegert in der DSPi-Hauptschleife
     readPresetInfo();
     readOutputs();
-    float v; if (dspiLink.getFloat(REQ_GET_VOL, &v) == dspi::ST_OK) st.volume = v;
+    float v; if (dspiLink.getFloat(REQ_GET_VOL, &v) == dspi::ST_OK && isfinite(v)) st.volume = v;
     if (night.on && st.volume > maxVolume()) setVolumeAbs(maxVolume());
   }
   dirty = true;
@@ -2050,6 +2054,7 @@ uint16_t volGradient(float t) {
 }
 void drawVolumeBar(int x0, int y0, int W, int H, int w) {
   const int r = 4;
+  w = constrain(w, 0, W);   // Schutz gegen ungueltige Werte (NaN -> riesige Schleife)
   spr.drawRoundRect(x0, y0, W, H, r, DIM);
   for (int c = 0; c < w; c++) {
     int d = min(c, w - 1 - c);   // Abstand zum naechsten Ende -> runde Enden
