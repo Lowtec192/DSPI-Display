@@ -33,7 +33,7 @@ struct Button {
 };
 
 enum Kind : uint8_t { K_TOGGLE, K_FLOAT, K_ENUM, K_SUB, K_BACK, K_INFO, K_ACTION };
-enum Page : uint8_t { P_MAIN, P_SOUND, P_OUTPUTS, P_OUTPUT, P_TEST, P_SETTINGS, P_STATUS, P_EQCH, P_COUNT };
+enum Page : uint8_t { P_MAIN, P_SOUND, P_OUTPUTS, P_OUTPUT, P_TEST, P_SETTINGS, P_STATUS, P_EQCH, P_RADIO, P_COUNT };
 
 struct Item;
 typedef void (*ItemFn)(Item&);

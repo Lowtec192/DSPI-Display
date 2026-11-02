@@ -1,6 +1,7 @@
 // WebPage.h - Web-Oberflaeche des Bedienteils (wird vom ESP32 unter "/" ausgeliefert)
 // API: /api/state (Zustand, schnell), /api/config (alle Einstellungen),
-//      /api/cmd?key=wert (Befehle), /api/scan (WLAN-Scan), POST /api/wifi, POST /api/mqtt
+//      /api/cmd?key=wert (Befehle), /api/scan (WLAN-Scan), POST /api/wifi, POST /api/mqtt,
+//      GET/POST /api/radiolist (Senderliste als Text, eine Zeile "Name | URL")
 #pragma once
 
 static const char WEB_PAGE[] = R"HTML(<!doctype html>
@@ -99,6 +100,12 @@ details[open]>summary{margin-bottom:10px}
 .bp input:disabled{opacity:.35}
 .sw.sm{width:40px;height:22px;border-radius:11px}.sw.sm::after{width:16px;height:16px}.sw.sm.on::after{left:21px}
 .eqsub{margin-top:14px}
+.np{margin-top:10px;min-height:44px}
+.np .sn{color:var(--acc);font-weight:600}
+.np .ti{font-size:14px;margin-top:2px;word-break:break-word}
+.np .rs{color:var(--dim);font-size:12px;margin-top:2px}
+.np .rs.err{color:var(--red)}
+textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--txt);background:#1c2024;border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px;resize:vertical}
 
 </style></head>
 <body><main id="app">
@@ -114,6 +121,19 @@ details[open]>summary{margin-bottom:10px}
   <div class="volrow"><div class="vol" id="vol">--<small>dB</small></div><div class="meters" id="meters"></div></div>
   <div class="slider"><input type="range" id="slider" min="-60" max="0" step="0.5"><div class="shade" id="shade"></div><div class="limit" id="limit"></div></div>
   <div class="btns"><button id="down">&minus;</button><button class="mute grow" id="mute">Mute</button><button id="up">+</button></div>
+</div>
+
+<div class="card" id="radiocard"><div class="top"><h2>Radio</h2><button class="sw" id="radioon"></button></div>
+  <div class="np"><div class="sn" id="rname">–</div><div class="ti" id="rtitle"></div><div class="rs" id="rstate"></div></div>
+  <div class="chips" id="stations"></div>
+  <div class="btns"><button id="rprev">&#x23EE;</button><button class="grow" id="rplay">Abspielen</button><button id="rnext">&#x23ED;</button></div>
+  <details style="margin-top:12px"><summary><span class="src">Einstellungen &amp; Senderliste</span></summary>
+    <div class="row"><label>DSPi-Eingang automatisch auf S/PDIF</label><button class="sw" id="rauto"></button></div>
+    <textarea id="rlist" spellcheck="false" placeholder="Mein Sender | http://example.com/stream.mp3"></textarea>
+    <div class="hint">Eine Zeile pro Sender: <b>Name | URL</b>. MP3- und AAC-Streams, http oder https. Zeilen mit # werden ignoriert. Höchstens 16 Sender.</div>
+    <div class="btns"><button class="pri grow" id="rlistsave">Senderliste speichern</button></div>
+    <div class="msg" id="rlistmsg"></div>
+  </details>
 </div>
 
 <div class="card needdspi"><h2>Presets</h2>
@@ -217,7 +237,7 @@ function render(s){
   S=s;$('dot').classList.toggle('on',s.online);$('app').classList.toggle('off',!s.online);
   $('apcard').style.display=s.ap?'block':'none';
   $('pname').textContent='P'+s.preset+'  '+(s.presetName||'');$('src').textContent=s.source;
-  const b=[];if(s.ap)b.push('WLAN-Setup');if(s.night)b.push('Nacht');if(s.tone)b.push('Testton');if(s.sleepFading)b.push('blendet aus');else if(s.sleep)b.push('Sleep '+s.sleep+' min');
+  const b=[];if(s.ap)b.push('WLAN-Setup');if(s.night)b.push('Nacht');if(s.tone)b.push('Testton');if(s.radio&&s.radio.on)b.push('Radio');if(s.sleepFading)b.push('blendet aus');else if(s.sleep)b.push('Sleep '+s.sleep+' min');
   $('badges').textContent=b.join('  ·  ');
   const mn=Math.max(s.min,-60),sl=$('slider');sl.min=mn;
   if(Date.now()-drag>1200){sl.value=s.vol;showVol(s.vol)}
@@ -233,6 +253,7 @@ function render(s){
   if(document.activeElement!==$('sleep')){const sel=$('sleep');if(!s.sleep)sleepChoice=0;
     else if(!sleepChoice){const o=[...sel.options].map(x=>+x.value).find(v=>v>=s.sleep);sleepChoice=o||120}
     sel.value=String(sleepChoice)}
+  if(s.radio)renderRadio(s.radio);
   meters(s.meters);$('foot').textContent=(s.fw||'DSPi nicht verbunden')+'  ·  CPU '+s.cpu+' %';
 }
 function showVol(v){if(S&&S.mute)return;$('vol').innerHTML=(+v).toFixed(1)+'<small>dB</small>';$('shade').style.width=(100-pct(v,+$('slider').min))+'%'}
@@ -243,6 +264,11 @@ function renderConfig(c){
   C=c;
   if(c.loudint!==undefined){setRange('loudint',c.loudint);setRange('preamp',c.preamp);setSel('input',c.input);
     setSw(document.querySelector('.sw[data-k="crossfeed"]'),c.crossfeed);setSw(document.querySelector('.sw[data-k="bypass"]'),c.bypass)}
+  // Radio
+  if(c.radio){setSw($('rauto'),c.radio.auto);const ch=$('stations'),k=c.radio.stations.join('|');
+    if(ch.dataset.k!==k){ch.dataset.k=k;ch.innerHTML='';c.radio.stations.forEach((n,i)=>{const e=document.createElement('button');e.textContent=n;e.dataset.st=i+1;e.onclick=()=>cmd('station='+(i+1));ch.appendChild(e)});
+      if(!c.radio.stations.length)ch.innerHTML='<div class="hint" style="margin:0">Noch keine Sender – unten unter „Senderliste“ eintragen.</div>'}
+    if(S&&S.radio)renderRadio(S.radio)}
   // Ausgaenge
   const outs=$('outs'),ok=(c.outputs||[]).map(o=>o.n).join(',');
   if(outs.dataset.k!==ok){outs.dataset.k=ok;outs.innerHTML=(c.outputs||[]).map(o=>
@@ -277,6 +303,22 @@ function renderConfig(c){
 }
 function kv(rows){return rows.map(r=>'<span>'+r[0]+'</span><span>'+esc(String(r[1]))+'</span>').join('')}
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+// ---- Radio ----
+function renderRadio(r){setSw($('radioon'),r.on);
+  $('rname').textContent=r.name||'–';$('rtitle').textContent=r.on?(r.title||''):'';
+  const rs=$('rstate');rs.classList.toggle('err',!!r.err);
+  rs.textContent=!r.on?'aus':r.err?r.err:(r.state+(r.codec?'  ·  '+r.codec:'')+(r.state==='spielt'?'  ·  Puffer '+r.buf+' %':''));
+  $('rplay').textContent=r.on?'Stopp':'Abspielen';$('rplay').classList.toggle('on',r.on);
+  qa('#stations button').forEach(b=>b.classList.toggle('on',r.on&&+b.dataset.st===r.st))}
+$('radioon').onclick=()=>{const on=!$('radioon').classList.contains('on');setSw($('radioon'),on);cmd('radio='+(on?1:0))};
+$('rplay').onclick=()=>cmd('radio=toggle');
+$('rprev').onclick=()=>cmd('radiostep=-1');
+$('rnext').onclick=()=>cmd('radiostep=1');
+$('rauto').onclick=()=>{$('rauto').classList.toggle('on');cmd('radioauto='+($('rauto').classList.contains('on')?1:0))};
+function loadRadioList(){fetch('/api/radiolist').then(r=>r.text()).then(t=>{if(document.activeElement!==$('rlist'))$('rlist').value=t}).catch(()=>{})}
+$('rlistsave').onclick=()=>{const b=new URLSearchParams({list:$('rlist').value});
+  fetch('/api/radiolist',{method:'POST',body:b}).then(r=>r.text().then(t=>({ok:r.ok,t}))).then(x=>{$('rlistmsg').style.color=x.ok?'':'var(--red)';$('rlistmsg').textContent=x.t;if(x.ok){loadConfig();loadRadioList()}}).catch(()=>{$('rlistmsg').textContent='Fehler beim Speichern.'})};
 
 // ---- Bedienelemente ----
 $('slider').addEventListener('input',e=>{drag=Date.now();showVol(e.target.value);send('vol',e.target.value)});
@@ -403,6 +445,6 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
 function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('dot').classList.remove('on')}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
-poll();loadConfig();setTimeout(cfgLoop,5000);
+poll();loadConfig();loadRadioList();setTimeout(cfgLoop,5000);
 </script></body></html>
 )HTML";

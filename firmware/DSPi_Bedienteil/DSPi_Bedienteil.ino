@@ -5,6 +5,8 @@
 //   Encoder kurz        : Mute an/aus (sanft ein-/ausgeblendet)
 //   Encoder lang (0,6 s): Menue oeffnen
 //   Taste GPIO14 / GPIO0: naechstes / vorheriges belegtes Preset
+//   Taste GPIO14 lang   : Radio naechster Sender (startet das Radio, falls aus)
+//   Taste GPIO0 lang    : Radio an/aus
 //   Im Standby weckt die erste Bedienung nur das Display.
 // Menue
 //   Encoder drehen      : Eintrag waehlen bzw. Wert aendern
@@ -18,7 +20,13 @@
 //   OTA-Update      : Arduino-IDE > Werkzeuge > Port > Netzwerk-Port <DEVICE_NAME>
 //
 // Board: "ESP32S3 Dev Module", USB CDC On Boot: Enabled, Flash 16MB, PSRAM: OPI PSRAM
-// Bibliotheken: LovyanGFX, PubSubClient (beide im Bibliotheksverwalter)
+// Partitionsschema: "16M Flash (3MB APP/9.9MB FATFS)" (mit Radio passt der Sketch nicht mehr in 1,2 MB)
+// Bibliotheken: LovyanGFX, PubSubClient (beide im Bibliotheksverwalter),
+//               arduino-audio-tools und arduino-libhelix (pschatzmann, als ZIP von GitHub)
+//
+// Webradio: S/PDIF-Ausgang an GPIO21 -> DSPi S/PDIF-Eingang (bei dir GP13).
+//   Senderliste in der Web-Oberflaeche unter "Radio". Beim Start schaltet das Bedienteil
+//   den DSPi-Eingang auf S/PDIF und beim Stoppen wieder zurueck (abschaltbar).
 
 #include "config.h"
 #include "LGFX_TDisplayS3.h"
@@ -33,6 +41,7 @@
 #include "DSPiLink.h"
 #include "UiTypes.h"
 #include "WebPage.h"
+#include "Radio.h"
 
 // ---------------- Pins und Konstanten -------------------------------------
 constexpr int PIN_UART_TX = 17;   // -> DSPi RX (RP2350 GP5)
@@ -46,6 +55,7 @@ constexpr int PIN_KEY_NEXT = 14;  // rechte Taste am T-Display
 constexpr int PIN_KEY_PREV = 0;   // BOOT-Taste
 constexpr int PIN_LCD_POWER = 15;
 constexpr int PIN_LCD_BL    = 38;
+constexpr int PIN_SPDIF     = 21;  // S/PDIF-Ausgang Webradio -> DSPi S/PDIF-Eingang
 
 constexpr uint32_t METER_POLL_MS  = 40;    // Pegel ~25x pro Sekunde
 constexpr uint32_t STATE_POLL_MS  = 500;   // Lautstaerke/Mute/Preset
@@ -83,6 +93,7 @@ Preferences prefs;
 WebServer web(80);
 WiFiClient mqttNet;
 PubSubClient mqtt(mqttNet);
+radio::Player radioP;
 
 struct State {
   bool online = false;
@@ -96,6 +107,7 @@ struct State {
   uint8_t numOutputs = 0;    // aus GET_PLATFORM
   uint16_t outEnabled = 0;   // Bitmaske aktiver Ausgaenge
   char source[40] = "";      // z. B. "USB  24 bit  48 kHz"
+  uint8_t srcIdx = 0xFF;     // aktueller Eingang (0 USB, 1 S/PDIF, ...), 0xFF = unbekannt
   uint8_t cpu0 = 0, cpu1 = 0;
   bool loudness = false, leveller = false;
 } st;
@@ -312,6 +324,7 @@ void pollSource() {
   static const char* const names[] = {"USB", "S/PDIF", "I2S", "ADAT", "S/PDIF 2", "S/PDIF 3", "S/PDIF 4"};
   uint8_t src = 0, b[16]; uint16_t n = 0;
   if (dspiLink.getU8(dspi::REQ_GET_INPUT_SOURCE, 0, &src) != dspi::ST_OK) return;
+  st.srcIdx = src;
   const char* name = src < 7 ? names[src] : "?";
   uint32_t rate = 0;
   if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&rate, b, 4);
@@ -479,7 +492,7 @@ void sleepLoop(uint32_t now) {
   if (!sleepT.endMs) return;
   if (!sleepT.fading) {
     if ((int32_t)(now - sleepT.endMs) < 0) return;
-    if (st.mute) { startSleep(0); enterStandby(); return; }  // schon stumm: nur Standby
+    if (st.mute) { startSleep(0); radioP.stop(); enterStandby(); return; }  // schon stumm: nur Standby
     sleepT.fading = true; sleepT.fadeT0 = now; sleepT.fadeFrom = st.volume; sleepT.lastStep = 0;
   }
   if (now - sleepT.lastStep < 200) return;
@@ -496,6 +509,7 @@ void sleepLoop(uint32_t now) {
   sendVolume(sleepT.fadeFrom);
   st.mute = true; st.volume = sleepT.fadeFrom;
   sleepT = SleepTimer();
+  radioP.stop();
   enterStandby();
 }
 
@@ -504,12 +518,56 @@ void cancelSleepFadeOnInput() {
   if (sleepT.fading) startSleep(0);
 }
 
+// ---------------- Radio: Eingang der DSPi mitfuehren ----------------------
+// Laeuft das Radio, wird der DSPi-Eingang auf S/PDIF gestellt und der vorherige
+// Eingang gemerkt. Beim Stoppen geht es dorthin zurueck. Schaltet jemand waehrend
+// des Radiobetriebs selbst auf einen anderen Eingang, wird das Radio angehalten.
+bool radioSwitched = false;
+uint8_t radioPrevSrc = 0xFF;   // 0xFF = war schon S/PDIF, nichts zuruecksetzen
+uint32_t radioSeen = 0, radioSwitchT = 0;
+
+void radioService(uint32_t now) {
+  if (radioP.version() != radioSeen) { radioSeen = radioP.version(); dirty = true; }
+  bool on = radioP.on();
+  if (on && radioP.autoIn() && !radioSwitched) {
+    uint8_t src = 0;
+    if (dspiLink.getU8(dspi::REQ_GET_INPUT_SOURCE, 0, &src) != dspi::ST_OK) return;
+    radioPrevSrc = (src == 1) ? 0xFF : src;
+    if (src != 1) { setDspiU8(dspi::REQ_SET_INPUT_SOURCE, 0, 1); delay(200); pollSource(); }
+    radioSwitched = true; radioSwitchT = now;
+  } else if (!on && radioSwitched) {
+    radioSwitched = false;
+    if (radioPrevSrc != 0xFF && st.srcIdx == 1) {
+      setDspiU8(dspi::REQ_SET_INPUT_SOURCE, 0, radioPrevSrc); delay(200); pollSource();
+    }
+  } else if (on && radioSwitched && now - radioSwitchT > 3000 && st.srcIdx != 1 && st.srcIdx != 0xFF) {
+    radioSwitched = false;     // Eingang wurde von Hand gewechselt -> Radio aus, nichts zuruecksetzen
+    radioP.stop();
+    showToast("Radio aus (Eingang gewechselt)");
+  }
+}
+
+// Text in ein Feld zeichnen; ist er zu lang, laeuft er als Lauftext durch.
+void drawMarquee(const char* t, int x, int y, int w, uint16_t col) {
+  spr.setTextFont(2);
+  spr.setTextDatum(TL_DATUM);
+  spr.setTextColor(col, BG);
+  int tw = spr.textWidth(t);
+  if (tw <= w) { spr.drawString(t, x, y); return; }
+  const int gap = 40;
+  int off = (millis() / 40) % (tw + gap);
+  spr.setClipRect(x, y, w, 18);
+  spr.drawString(t, x - off, y);
+  spr.drawString(t, x - off + tw + gap, y);
+  spr.clearClipRect();
+}
+
 // ---------------- Menue ---------------------------------------------------
 static const char* const SRC_LABELS[] = {"USB", "S/PDIF", "I2S", "ADAT", "S/PDIF 2", "S/PDIF 3", "S/PDIF 4"};
 constexpr int SRC_EDIT_MAX = 2;  // im Menue waehlbar: USB, S/PDIF, I2S
 
-static const char* const PAGE_TITLE[P_COUNT] = {"Menue", "Klang", "Ausgaenge", "Ausgang", "Testton", "Einstellungen", "Status", "Equalizer"};
-static const Page PAGE_PARENT[P_COUNT] = {P_MAIN, P_MAIN, P_MAIN, P_OUTPUTS, P_MAIN, P_MAIN, P_MAIN, P_MAIN};
+static const char* const PAGE_TITLE[P_COUNT] = {"Menue", "Klang", "Ausgaenge", "Ausgang", "Testton", "Einstellungen", "Status", "Equalizer", "Radio"};
+static const Page PAGE_PARENT[P_COUNT] = {P_MAIN, P_MAIN, P_MAIN, P_OUTPUTS, P_MAIN, P_MAIN, P_MAIN, P_MAIN, P_MAIN};
 
 constexpr int MAX_ITEMS = 24;
 Item items[MAX_ITEMS];
@@ -698,6 +756,16 @@ void fmtInfo(const Item& it, char* o, size_t n) {
   }
 }
 
+// ----- Radio -----
+void applyRadioOnOff(Item& it)   { if (it.val) radioP.play(); else radioP.stop(); }
+void applyRadioStation(Item& it) { radioP.play((int)it.val); }
+void applyRadioAuto(Item& it)    { radioP.setAutoInput(it.val); }
+void fmtRadioStatus(const Item& it, char* o, size_t n) {
+  if (radioP.state() == radio::ERROR) { char e[48]; radioP.error(e, sizeof e); snprintf(o, n, "%s", e); }
+  else if (radioP.state() == radio::PLAYING) snprintf(o, n, "%s  Puffer %d %%", radioP.codec(), radioP.bufferPct());
+  else snprintf(o, n, "%s", radioP.stateText());
+}
+
 // ----- Menue-Eintraege anlegen -----
 Item& addItem(const char* name, Kind k) {
   static Item dummy;
@@ -733,6 +801,7 @@ void buildPage() {
   char n[24];
   switch (page) {
     case P_MAIN: {
+      subItem("Radio", P_RADIO);
       subItem("Klang", P_SOUND);
       subItem("Ausgaenge", P_OUTPUTS);
       subItem("Equalizer", P_EQCH);
@@ -802,6 +871,17 @@ void buildPage() {
         snprintf(n, sizeof n, "Ausgang %d", o + 1);
         Item& it = addItem(n, K_ACTION); it.wVal = nIn + o; it.apply = openEqFromMenu;
       }
+      addItem("Zurueck", K_BACK);
+      break;
+    }
+    case P_RADIO: {
+      localItem("Radio", K_TOGGLE, radioP.on(), 0, 1, 1, applyRadioOnOff);
+      if (radioP.count()) {
+        Item& s = localItem("Sender", K_ENUM, radioP.current(), 0, radioP.count() - 1, 1, applyRadioStation);
+        s.labels = radioP.nameList(); s.alwaysApply = true;
+      }
+      Item& stt = addItem("Status", K_INFO); stt.fmt = fmtRadioStatus;
+      localItem("Eingang automatisch", K_TOGGLE, radioP.autoIn(), 0, 1, 1, applyRadioAuto);
       addItem("Zurueck", K_BACK);
       break;
     }
@@ -985,6 +1065,11 @@ void menuLoop(uint32_t now) {
   }
   static uint32_t lastTick = 0;
   if (page == P_STATUS && now - lastStatusRead > 1000) { readStatusInfo(); dirty = true; }
+  if (page == P_RADIO && !menuEdit) {
+    static uint32_t seen = 0;
+    if (radioP.version() != seen) { seen = radioP.version(); items[0].val = radioP.on(); dirty = true; }
+    if (numItems > 1 && items[1].kind == K_ENUM) items[1].val = radioP.current();
+  }
   if (page == P_MAIN && sleepT.endMs && now - lastTick > 1000) { lastTick = now; dirty = true; }  // Restzeit
   if (toast[0] && now > toastUntil) { toast[0] = 0; dirty = true; }
   if (now - menuLastInput > MENU_TIMEOUT_MS && !tt.running) closeMenu();
@@ -1024,6 +1109,11 @@ void setDspiFloat(uint8_t req, uint16_t wVal, float f) {
 void setDspiU8(uint8_t req, uint16_t wVal, uint8_t u) { dspiLink.set(req, wVal, &u, 1); }
 
 bool handleCommand(const char* key, const char* val) {
+  // ---- Radio (geht auch ohne DSPi) ----
+  if (!strcmp(key, "radio"))          { if (parseBool(val, radioP.on())) radioP.play(); else radioP.stop(); dirty = true; return true; }
+  if (!strcmp(key, "station"))        { int i = atoi(val) - 1; if (i < 0 || i >= radioP.count()) return false; radioP.play(i); dirty = true; return true; }
+  if (!strcmp(key, "radiostep"))      { radioP.step(atoi(val) < 0 ? -1 : 1); dirty = true; return true; }
+  if (!strcmp(key, "radioauto"))      { radioP.setAutoInput(parseBool(val, radioP.autoIn())); return true; }
   if (!st.online) return false;
   uint8_t o; const char* rest;
   // ---- Bedienung ----
@@ -1073,7 +1163,7 @@ bool handleCommand(const char* key, const char* val) {
 
 // ----- Web: Zustand (schnell, alle 300 ms) -----
 void sendState() {
-  static char buf[2048];
+  static char buf[3072];
   Json j(buf, sizeof buf);
   float shown = isnan(volTarget) ? st.volume : volTarget;
   j.add("{");
@@ -1102,6 +1192,18 @@ void sendState() {
   j.add("\"cpu\":%u,", (unsigned)max(st.cpu0, st.cpu1));
   j.boolean("clip", (int32_t)(clipUntil - millis()) > 0);
   j.str("fw", st.fw);
+  {
+    char t[96], e[64]; radioP.title(t, sizeof t); radioP.error(e, sizeof e);
+    j.add("\"radio\":{");
+    j.boolean("on", radioP.on());
+    j.str("state", radioP.stateText());
+    j.add("\"st\":%d,\"buf\":%d,", radioP.current() + 1, radioP.bufferPct());
+    j.str("name", radioP.stationName(radioP.current()));
+    j.str("title", t);
+    j.str("codec", radioP.codec());
+    j.str("err", radioP.state() == radio::ERROR ? e : "", false);
+    j.add("},");
+  }
   j.add("\"meters\":[");
   for (int i = 0; i < numMeters; i++)
     j.add("%s{\"l\":\"%s\",\"db\":%.1f,\"h\":%.1f}", i ? "," : "", meters[i].label, meters[i].lvl, meters[i].hold);
@@ -1112,7 +1214,7 @@ void sendState() {
 
 // ----- Web: alle Einstellungen (beim Laden und alle paar Sekunden) -----
 void sendConfig() {
-  static char buf[5120];
+  static char buf[6144];
   Json j(buf, sizeof buf);
   float f; uint8_t u;
   j.add("{");
@@ -1159,6 +1261,14 @@ void sendConfig() {
       if (st.outEnabled & (1u << o)) j.add(",{\"ch\":%d,\"name\":\"Ausgang %d\",\"out\":%d}", nIn + o, o + 1, o + 1);
     j.add("],");
   }
+  j.add("\"radio\":{");
+  j.boolean("auto", radioP.autoIn());
+  j.add("\"stations\":[");
+  for (int i = 0; i < radioP.count(); i++) {
+    char esc[64]; jsonEscape(esc, sizeof esc, radioP.stationName(i));
+    j.add("%s\"%s\"", i ? "," : "", esc);
+  }
+  j.add("]},");
   j.add("\"display\":{\"bright\":%u,\"standby\":%u,\"standbyBright\":%u,\"nightLimit\":%d},",
         cfg.brightness, cfg.standbyIdx, cfg.standbyBright, (int)cfg.nightLimit);
   j.add("\"net\":{");
@@ -1306,12 +1416,27 @@ void setupWeb() {
     static const char* const keys[] = {
       "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
       "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
-      "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit"};
+      "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
+      "radio", "station", "radiostep", "radioauto"};
     bool any = false;
     for (const char* k : keys)
       if (web.hasArg(k)) any |= handleCommand(k, web.arg(k).c_str());
     if (!any) { web.send(400, "text/plain", "unbekannter Befehl oder DSPi offline"); return; }
     sendState();
+  });
+  // Senderliste als Text: eine Zeile pro Sender, "Name | URL"
+  web.on("/api/radiolist", HTTP_GET, []() {
+    markWeb(); String t; radioP.listText(t);
+    web.sendHeader("Cache-Control", "no-store");
+    web.send(200, "text/plain; charset=utf-8", t);
+  });
+  web.on("/api/radiolist", HTTP_POST, []() {
+    markWeb();
+    char err[80] = "";
+    int n = radioP.setListText(web.arg("list").c_str(), err, sizeof err);
+    if (n < 0) { web.send(400, "text/plain; charset=utf-8", err); return; }
+    dirty = true;
+    web.send(200, "text/plain; charset=utf-8", String(n) + " Sender gespeichert");
   });
   web.on("/api/wifi", HTTP_POST, []() {
     markWeb();
@@ -1357,6 +1482,7 @@ void setupOta() {
   ArduinoOTA.onStart([]() {
     otaActive = true;
     if (tt.running) stopTone();
+    radioP.stop();
     standby = false; applyBrightness();
     spr.fillSprite(BG);
     spr.setTextDatum(MC_DATUM); spr.setTextFont(4); spr.setTextColor(ACC, BG);
@@ -1412,6 +1538,9 @@ struct MqttCache {
   int mute = -1, preset = -1, night = -1, sleep = -1, loud = -1, lev = -1, online = -1, clip = -1;
   char src[40] = "\x01";
   char pname[33] = "\x01";
+  int radio = -1;
+  char rname[32] = "\x01";
+  char rtitle[96] = "\x01";
 };
 MqttCache mqc;
 
@@ -1437,6 +1566,11 @@ void mqttPublishState(bool force) {
   }
   if (strcmp(mqc.pname, st.presetName)) { mqttPublish("preset_name", st.presetName); strcpy(mqc.pname, st.presetName); }
   if (strcmp(mqc.src, st.source)) { mqttPublish("source", st.source); strcpy(mqc.src, st.source); }
+  pubBool("radio", mqc.radio, radioP.on());
+  const char* rn = radioP.on() ? radioP.stationName(radioP.current()) : "";
+  if (strcmp(mqc.rname, rn)) { mqttPublish("radio_station", rn); strlcpy(mqc.rname, rn, sizeof mqc.rname); }
+  char rt[96] = ""; if (radioP.on()) radioP.title(rt, sizeof rt);
+  if (strcmp(mqc.rtitle, rt)) { mqttPublish("radio_title", rt); strlcpy(mqc.rtitle, rt, sizeof mqc.rtitle); }
   int sl = sleepRemainingMin();
   if (mqc.sleep != sl) { snprintf(v, sizeof v, "%d", sl); mqttPublish("sleep", v); mqc.sleep = sl; }
 }
@@ -1912,6 +2046,12 @@ void drawStandby() {
     spr.setTextColor(DIM, BG);
     spr.drawString(v, 160, 85);
   }
+  if (radioP.on()) {
+    char t[96], l[128]; radioP.title(t, sizeof t);
+    snprintf(l, sizeof l, "%s%s%s", radioP.stationName(radioP.current()), t[0] ? "  -  " : "", t);
+    spr.setTextFont(1); spr.setTextColor(0x2945, BG); spr.setTextDatum(MC_DATUM);
+    spr.drawString(l, 160, 143);
+  }
   int rem = sleepRemainingMin();
   if (rem) {
     char s[24]; snprintf(s, sizeof s, "Sleep %d min", rem);
@@ -1940,7 +2080,18 @@ void drawMain() {
   spr.setTextDatum(TL_DATUM);
   spr.setTextFont(2);
   spr.setTextColor(TFT_LIGHTGREY, BG);
-  spr.drawString(st.source, 8, 26);
+  bool radioShown = radioP.on();
+  if (radioShown) {
+    char rl[48];
+    if (radioP.state() == radio::PLAYING) snprintf(rl, sizeof rl, "Radio  %s", radioP.stationName(radioP.current()));
+    else if (radioP.state() == radio::ERROR) { char e[40]; radioP.error(e, sizeof e); snprintf(rl, sizeof rl, "Radio  %s", e); }
+    else snprintf(rl, sizeof rl, "Radio  %s", radioP.stateText());
+    spr.setTextColor(radioP.state() == radio::ERROR ? TFT_ORANGE : ACC, BG);
+    spr.drawString(rl, 8, 26);
+    spr.setTextColor(TFT_LIGHTGREY, BG);
+  } else {
+    spr.drawString(st.source, 8, 26);
+  }
   char badge[32] = "";
   int rem = sleepRemainingMin();
   if (night.on && rem) snprintf(badge, sizeof badge, "Nacht  Sleep %d'", rem);
@@ -1975,6 +2126,12 @@ void drawMain() {
     spr.setTextColor(TFT_LIGHTGREY, BG);
     spr.setTextDatum(BL_DATUM);
     spr.drawString("dB", cx + tw / 2 + 4, cy + 24);
+  }
+
+  // Titel vom Sender (links unter der Lautstaerke)
+  if (radioShown) {
+    char t[96]; radioP.title(t, sizeof t);
+    if (t[0]) drawMarquee(t, 8, 108, 206, TFT_LIGHTGREY);
   }
 
   // Pegelanzeige (rechter Bereich)
@@ -2110,6 +2267,7 @@ void setup() {
   spr.createSprite(320, 170);
 
   netSetup();
+  radioP.begin(PIN_SPDIF, prefs);   // spielt weiter, wenn es vor dem Ausschalten lief
   st.online = connectDspi();
   lastActivity = millis();
   drawUi();
@@ -2124,6 +2282,8 @@ void loop() {
   // millis() statt now: lastWebPoll wird in netLoop() gesetzt und kann daher juenger als now sein
   if (tt.running && toneFromWeb && (int32_t)(millis() - lastWebPoll) > 10000) { stopTone(); toneFromWeb = false; dirty = true; }
   if (!tt.running) toneFromWeb = false;
+
+  if (st.online) radioService(now);
 
   if (!st.online) {
     screen = SCR_MAIN;
@@ -2207,14 +2367,19 @@ void loop() {
     openMenu();
     return;
   }
-  if (btnNext.poll() == EV_SHORT) { lastActivity = now; stepPreset(+1); }
-  if (btnPrev.poll() == EV_SHORT) { lastActivity = now; stepPreset(-1); }
+  BtnEv en = btnNext.poll(), ep = btnPrev.poll();
+  if (en == EV_SHORT) { lastActivity = now; stepPreset(+1); }
+  if (ep == EV_SHORT) { lastActivity = now; stepPreset(-1); }
+  if (en == EV_LONG)  { lastActivity = now; if (radioP.on()) radioP.step(+1); else radioP.play(); }
+  if (ep == EV_LONG)  { lastActivity = now; radioP.toggle(); }
 
   sleepLoop(now);
   if (now - lastMeterPoll >= METER_POLL_MS) pollMeters();
   if (isnan(volTarget) && now - lastState > STATE_POLL_MS) { lastState = now; pollState(); }
   if (now - lastSource > SOURCE_POLL_MS) { lastSource = now; pollSource(); }
   if (idle) enterStandby();
+  static uint32_t lastMarquee = 0;
+  if (radioP.on() && now - lastMarquee > 40) { lastMarquee = now; dirty = true; }
 
   if (dirty) { drawUi(); dirty = false; }
 }
