@@ -1134,7 +1134,7 @@ bool handleCommand(const char* key, const char* val) {
   // ---- Radio (geht auch ohne DSPi) ----
   if (!strcmp(key, "radio"))          { if (parseBool(val, radioP.on())) radioP.play(); else radioP.stop(); dirty = true; return true; }
   if (!strcmp(key, "station"))        { int i = atoi(val) - 1; if (i < 0 || i >= radioP.count()) return false; radioP.play(i); dirty = true; return true; }
-  if (!strcmp(key, "radiostep"))      { radioP.step(atoi(val) < 0 ? -1 : 1); dirty = true; return true; }
+  if (!strcmp(key, "radiostep"))      { int d = atoi(val); if (!d) return false; radioP.step(d < 0 ? -1 : 1); dirty = true; return true; }
   if (!strcmp(key, "radioauto"))      { radioP.setAutoInput(parseBool(val, radioP.autoIn())); return true; }
   if (!strcmp(key, "radiogain"))      { radioP.setGainDb(atof(val)); return true; }
   if (!st.online) return false;
@@ -1539,14 +1539,24 @@ void setupOta() {
 // ----- MQTT -----
 void mqttTopic(char* out, size_t n, const char* sub) { snprintf(out, n, "%s/%s", ncfg.mqttBase, sub); }
 
+uint32_t mqttIgnoreUntil = 0;   // kurz nach dem Verbinden: gespeicherte/zurueckgespiegelte Befehle ignorieren
+
 void onMqtt(char* topic, uint8_t* payload, unsigned int len) {
   char val[32];
-  if (len == 0) return;   // leere Meldung (z. B. unsere eigene Ankuendigung) -> nichts tun
   len = min(len, (unsigned int)sizeof val - 1);
   memcpy(val, payload, len); val[len] = 0;
   char prefix[48]; mqttTopic(prefix, sizeof prefix, "set/");
   size_t pl = strlen(prefix);
   if (strncmp(topic, prefix, pl)) return;
+  // Leere Werte (unsere eigene Ankuendigung, ioBroker-Leerobjekte) schalten nichts
+  if (!val[0] || !strcasecmp(val, "null") || !strcasecmp(val, "undefined")) return;
+  // Direkt nach dem Verbinden schickt der Broker gespeicherte (retained) Werte bzw. das
+  // Echo der Ankuendigung. Die sind keine Bedienung -> verwerfen.
+  if ((int32_t)(millis() - mqttIgnoreUntil) < 0) {
+    Serial.printf("MQTT: ignoriere %s = %s (kurz nach Verbindungsaufbau)\n", topic, val);
+    return;
+  }
+  Serial.printf("MQTT: %s = %s\n", topic, val);
   handleCommand(topic + pl, val);
 }
 
@@ -1621,9 +1631,11 @@ void mqttLoop(uint32_t now) {
     if (!ok) return;
     mqtt.publish(will, "online", true);
     char sub[64]; mqttTopic(sub, sizeof sub, "set/#");
+    mqttIgnoreUntil = millis() + 3000;
     mqtt.subscribe(sub);
     mqttPublishState(true);
     if (ncfg.mqttAnnounce) mqttAnnounceSetTopics();
+    mqttIgnoreUntil = millis() + 3000;
   }
   mqtt.loop();
   if (now - lastMqttPub > 500) { lastMqttPub = now; mqttPublishState(false); }
