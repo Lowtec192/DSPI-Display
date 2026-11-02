@@ -64,6 +64,8 @@ class Player {
   void begin(int spdifPin, Preferences& p) {
     prefs = &p;
     pin = spdifPin;
+    // Meldungen der AudioTools im seriellen Monitor (Fehlersuche)
+    audio_tools::AudioToolsLogger.begin(Serial, audio_tools::AudioToolsLogLevel::Warning);
     mux = portMUX_INITIALIZER_UNLOCKED;
     loadStations();
     autoInput = prefs->getBool("rAuto", true);
@@ -314,8 +316,14 @@ class Player {
     if (!spdifOn) {
       auto c = spdif.defaultConfig();
       c.pin_data = pin; c.sample_rate = 44100; c.channels = 2; c.bits_per_sample = 16;
+      Serial.printf("Radio: starte S/PDIF an GPIO%d, freier Heap intern %u, groesster Block %u\n", pin,
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
       spdifOn = spdif.begin(c);
-      if (!spdifOn) { setError("S/PDIF-Ausgang startet nicht"); closeStream(); retryAt = millis() + RETRY_MS; return; }
+      if (!spdifOn) {
+        Serial.println("Radio: spdif.begin() fehlgeschlagen - Meldungen darueber beachten (i2s_...)");
+        setError("S/PDIF-Ausgang startet nicht"); closeStream(); retryAt = millis() + RETRY_MS; return;
+      }
     }
     dec.begin();
     active = true;
