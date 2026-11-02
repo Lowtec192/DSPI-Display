@@ -158,6 +158,7 @@ struct NetCfg {
   char ssid[33] = "", pass[65] = "";
   char mqttHost[64] = "", mqttUser[33] = "", mqttPass[65] = "", mqttBase[33] = "dspi";
   uint16_t mqttPort = 1883;
+  bool mqttAnnounce = true;   // set/-Topics beim Verbinden einmal leer melden (fuer ioBroker)
 } ncfg;
 bool apMode = false;          // Setup-Hotspot aktiv
 uint32_t apStart = 0;
@@ -178,6 +179,7 @@ void loadNetCfg() {
   load("mpass", ncfg.mqttPass, sizeof ncfg.mqttPass, MQTT_PASS);
   load("mbase", ncfg.mqttBase, sizeof ncfg.mqttBase, MQTT_BASE);
   ncfg.mqttPort = prefs.getUShort("mport", MQTT_PORT);
+  ncfg.mqttAnnounce = prefs.getBool("mann", true);
 }
 
 void saveNetCfg() {
@@ -188,6 +190,7 @@ void saveNetCfg() {
   prefs.putString("mpass", ncfg.mqttPass);
   prefs.putString("mbase", ncfg.mqttBase);
   prefs.putUShort("mport", ncfg.mqttPort);
+  prefs.putBool("mann", ncfg.mqttAnnounce);
 }
 
 
@@ -1120,6 +1123,13 @@ void setDspiFloat(uint8_t req, uint16_t wVal, float f) {
 }
 void setDspiU8(uint8_t req, uint16_t wVal, uint8_t u) { dspiLink.set(req, wVal, &u, 1); }
 
+// Alle Befehle fuer /api/cmd und <MQTT_BASE>/set/<befehl>
+static const char* const CMD_KEYS[] = {
+  "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
+  "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
+  "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
+  "radio", "station", "radiostep", "radioauto", "radiogain"};
+
 bool handleCommand(const char* key, const char* val) {
   // ---- Radio (geht auch ohne DSPi) ----
   if (!strcmp(key, "radio"))          { if (parseBool(val, radioP.on())) radioP.play(); else radioP.stop(); dirty = true; return true; }
@@ -1300,6 +1310,7 @@ void sendConfig() {
   j.str("mqttUser", ncfg.mqttUser);
   j.boolean("mqttHasPass", ncfg.mqttPass[0] != 0);
   j.str("mqttBase", ncfg.mqttBase);
+  j.boolean("mqttAnnounce", ncfg.mqttAnnounce);
   j.boolean("mqttConnected", mqtt.connected(), false);
   j.add("},\"status\":{");
   j.str("fw", st.fw);
@@ -1427,13 +1438,8 @@ void setupWeb() {
   web.on("/api/eqset", []() { markWeb(); handleEqSet(); });
   web.on("/api/cmd", []() {
     markWeb();
-    static const char* const keys[] = {
-      "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
-      "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
-      "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
-      "radio", "station", "radiostep", "radioauto", "radiogain"};
     bool any = false;
-    for (const char* k : keys)
+    for (const char* k : CMD_KEYS)
       if (web.hasArg(k)) any |= handleCommand(k, web.arg(k).c_str());
     if (!any) { web.send(400, "text/plain", "unbekannter Befehl oder DSPi offline"); return; }
     sendState();
@@ -1471,6 +1477,7 @@ void setupWeb() {
     String base = web.arg("base"); base.trim();
     strncpy(ncfg.mqttBase, base.length() ? base.c_str() : "dspi", sizeof ncfg.mqttBase - 1);
     ncfg.mqttPort = web.arg("port").toInt() > 0 ? web.arg("port").toInt() : 1883;
+    if (web.hasArg("announce")) ncfg.mqttAnnounce = web.arg("announce") == "1";
     saveNetCfg();
     mqtt.disconnect();
     mqtt.setServer(ncfg.mqttHost, ncfg.mqttPort);
@@ -1534,6 +1541,7 @@ void mqttTopic(char* out, size_t n, const char* sub) { snprintf(out, n, "%s/%s",
 
 void onMqtt(char* topic, uint8_t* payload, unsigned int len) {
   char val[32];
+  if (len == 0) return;   // leere Meldung (z. B. unsere eigene Ankuendigung) -> nichts tun
   len = min(len, (unsigned int)sizeof val - 1);
   memcpy(val, payload, len); val[len] = 0;
   char prefix[48]; mqttTopic(prefix, sizeof prefix, "set/");
@@ -1589,6 +1597,18 @@ void mqttPublishState(bool force) {
   if (mqc.sleep != sl) { snprintf(v, sizeof v, "%d", sl); mqttPublish("sleep", v); mqc.sleep = sl; }
 }
 
+// Meldet jedes Befehls-Topic einmal mit leerem Wert (nicht retained). ioBroker legt dadurch
+// die Objekte unter <base>.set.* an, die man dann direkt beschreiben kann. Das Bedienteil
+// ignoriert leere Werte, es wird also nichts geschaltet.
+void mqttAnnounceSetTopics() {
+  for (const char* k : CMD_KEYS) {
+    if (!strcmp(k, "vol")) continue;   // nur Kurzform von volume
+    char t[64]; snprintf(t, sizeof t, "%s/set/%s", ncfg.mqttBase, k);
+    mqtt.publish(t, "", false);
+    mqtt.loop();
+  }
+}
+
 void mqttLoop(uint32_t now) {
   if (!ncfg.mqttHost[0]) return;
   if (!mqtt.connected()) {
@@ -1603,6 +1623,7 @@ void mqttLoop(uint32_t now) {
     char sub[64]; mqttTopic(sub, sizeof sub, "set/#");
     mqtt.subscribe(sub);
     mqttPublishState(true);
+    if (ncfg.mqttAnnounce) mqttAnnounceSetTopics();
   }
   mqtt.loop();
   if (now - lastMqttPub > 500) { lastMqttPub = now; mqttPublishState(false); }
@@ -2257,6 +2278,74 @@ void drawUi() {
   else drawMain();
 }
 
+// ---------------- Startanimation ------------------------------------------
+// Eine Tonwelle laeuft ueber das Display, schwillt an und klingt ab; aus der
+// Mittellinie waechst dabei der DSPi-Schriftzug heraus. Dauer ca. 2,3 s, jede
+// Taste bricht ab. WLAN und Radio verbinden sich waehrenddessen im Hintergrund.
+uint16_t blend565(uint16_t a, uint16_t b, float t) {
+  t = constrain(t, 0.0f, 1.0f);
+  int ar = (a >> 11) & 31, ag = (a >> 5) & 63, ab = a & 31;
+  int br = (b >> 11) & 31, bg = (b >> 5) & 63, bb = b & 31;
+  return ((int)(ar + (br - ar) * t) << 11) | ((int)(ag + (bg - ag) * t) << 5) | (int)(ab + (bb - ab) * t);
+}
+static float easeInOut(float t) { t = constrain(t, 0.0f, 1.0f); return t * t * (3 - 2 * t); }
+
+void playIntro() {
+  const uint32_t T_GROW = 700, T_FORM = 1150, T_TEXT = 1750, T_END = 2300;
+  const int cy = 78;
+  spr.setFont(&fonts::FreeSansBold24pt7b);
+  spr.setTextSize(1.5f);
+  const int tw = spr.textWidth("DSPi"), th = spr.fontHeight();
+  const int tx0 = 160 - tw / 2 - 8, tx1 = 160 + tw / 2 + 8;
+  uint32_t t0 = millis();
+  int prevY = cy;
+  for (;;) {
+    uint32_t t = millis() - t0;
+    if (t > T_END) break;
+    if (!digitalRead(PIN_ENC_SW) || !digitalRead(PIN_KEY_NEXT) || !digitalRead(PIN_KEY_PREV)) break;
+    // Hintergrundbeleuchtung weich einblenden
+    analogWrite(PIN_LCD_BL, map(constrain((int)t, 0, 300), 0, 300, 0, map(cfg.brightness, 0, 100, 0, 255)));
+
+    float reveal = easeInOut(t / (float)T_GROW);                       // Welle laeuft von links herein
+    float amp = 40.0f * easeInOut(t / 450.0f) * (1 - easeInOut((t - (float)T_GROW) / (T_FORM - T_GROW + 300)));
+    float band = easeInOut((t - (float)T_GROW) / (T_FORM - T_GROW));   // Schriftzug oeffnet sich aus der Linie
+    float fadeLine = 1 - easeInOut((t - (float)T_TEXT) / (T_END - T_TEXT));
+    float ph = t * 0.009f;
+
+    spr.fillSprite(BG);
+    int xmax = (int)(319 * reveal);
+    for (int x = 0; x <= xmax; x += 2) {
+      float env = sinf(PI * x / 319.0f);
+      float w = 0.65f * sinf(2 * PI * x / 82.0f - ph) + 0.35f * sinf(2 * PI * x / 37.0f - 1.7f * ph);
+      int y = cy + (int)(amp * env * w);
+      uint16_t col = blend565(BG, volGradient(x / 319.0f), fadeLine * (x > xmax - 24 ? (xmax - x) / 24.0f : 1));
+      if (x) { spr.drawLine(x - 2, prevY, x, y, col); spr.drawLine(x - 2, prevY + 1, x, y + 1, col); }
+      prevY = y;
+    }
+    if (band > 0) {
+      int h = (int)(band * (th + 10));
+      spr.fillRect(tx0, cy - h / 2, tx1 - tx0, h, BG);                 // Welle hinter dem Schrift-Band ausblenden
+      spr.setClipRect(0, cy - h / 2, 320, h);
+      spr.setTextDatum(MC_DATUM);
+      spr.setTextColor(blend565(TFT_WHITE, ACC, band), BG);
+      spr.drawString("DSPi", 160, cy + 2);
+      spr.clearClipRect();
+    }
+    if (t > T_TEXT - 300) {
+      float a = easeInOut((t - (T_TEXT - 300.0f)) / 450.0f);
+      spr.setFont(&fonts::Font2); spr.setTextSize(1);
+      spr.setTextDatum(MC_DATUM);
+      spr.setTextColor(blend565(BG, TFT_LIGHTGREY, a), BG);
+      spr.drawString("Bedienteil", 160, cy + th / 2 + 18);
+      spr.setFont(&fonts::FreeSansBold24pt7b); spr.setTextSize(1.5f);
+    }
+    spr.pushSprite(0, 0);
+  }
+  spr.setFont(&fonts::Font2);
+  spr.setTextSize(1);
+  applyBrightness();
+}
+
 // ---------------- Setup / Loop --------------------------------------------
 void setup() {
   pinMode(PIN_LCD_POWER, OUTPUT); digitalWrite(PIN_LCD_POWER, HIGH);
@@ -2277,12 +2366,13 @@ void setup() {
   tft.init();
   tft.setRotation(1);  // quer, USB rechts; 3 = um 180 Grad gedreht
   tft.fillScreen(TFT_BLACK);
-  applyBrightness();
+  analogWrite(PIN_LCD_BL, 0);       // Startanimation blendet die Beleuchtung selbst ein
   spr.setColorDepth(16);
   spr.createSprite(320, 170);
 
-  netSetup();
+  netSetup();                       // verbindet im Hintergrund
   radioP.begin(PIN_SPDIF, prefs);   // spielt weiter, wenn es vor dem Ausschalten lief
+  playIntro();
   st.online = connectDspi();
   lastActivity = millis();
   drawUi();

@@ -102,6 +102,26 @@ details[open]>summary{margin-bottom:10px}
 .bp input:disabled{opacity:.35}
 .sw.sm{width:40px;height:22px;border-radius:11px}.sw.sm::after{width:16px;height:16px}.sw.sm.on::after{left:21px}
 .eqsub{margin-top:14px}
+/* ---- Layout: Handy eine Spalte, ab 800 px zwei, ab 1200 px drei Spalten ---- */
+#app{display:flex;flex-direction:column}
+.col{display:contents}
+#apcard{order:0}#main{order:1}#radiocard{order:2}#presetcard{order:3}#klangcard{order:4}#eqcard{order:5}
+#outcard{order:6}#testcard{order:7}#dispcard{order:8}#netcard{order:9}#statcard{order:10}#foot{order:11}
+@media (min-width:800px){
+  main{max-width:1080px;padding:20px}
+  #app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"c1 c2" "c1 c3" "out out" "eq eq" "ft ft";column-gap:16px;align-items:start}
+  .col{display:block}
+  #c1{grid-area:c1}#c2{grid-area:c2}#c3{grid-area:c3}#outcard{grid-area:out}#eqcard{grid-area:eq}#foot{grid-area:ft}
+  #outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));column-gap:28px}
+  #eqc{height:280px}
+}
+@media (min-width:1200px){
+  main{max-width:1560px}
+  #app{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"c1 c2 c3" "out out out" "eq eq eq" "ft ft ft"}
+  #eqc{height:340px}
+  #eqbands,#eqxo{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}
+  .band.sel{margin:0 -10px;padding:8px 10px}
+}
 .np{margin-top:10px;min-height:44px}
 .np .sn{color:var(--acc);font-weight:600}
 .np .ti{font-size:14px;margin-top:2px;word-break:break-word}
@@ -112,6 +132,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 </style></head>
 <body><main id="app">
 
+<div class="col" id="c1">
 <div class="card warn" id="apcard" style="display:none">
   <h2 style="color:var(--acc)">WLAN einrichten</h2>
   <div class="hint">Das Bedienteil ist im Setup-Modus. Unten unter <b>Netzwerk</b> dein WLAN auswählen und das Passwort eingeben. Danach startet es neu und verbindet sich.</div>
@@ -140,13 +161,16 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   </details>
 </div>
 
-<div class="card needdspi"><h2>Presets</h2>
+<div class="card needdspi" id="presetcard"><h2>Presets</h2>
   <div class="chips" id="presets"></div>
-  <div class="row" style="margin-top:10px"><label>Aktuelle Einstellungen speichern in</label>
+  <div class="row" style="margin-top:10px;flex-wrap:wrap"><label>Aktuelle Einstellungen speichern in</label>
     <select id="saveslot"></select><button id="savebtn">Speichern</button></div>
 </div>
 
-<details class="card needdspi" open><summary><h2>Klang</h2></summary>
+</div>
+
+<div class="col" id="c2">
+<details class="card needdspi" id="klangcard" open><summary><h2>Klang</h2></summary>
   <div class="row"><label>Nachtmodus</label><button class="sw" data-k="night"></button></div>
   <div class="row"><label>Loudness</label><button class="sw" data-k="loudness"></button></div>
   <div class="rng"><div class="hd"><span>Loudness-Stärke</span><span class="v" id="v-loudint"></span></div>
@@ -161,19 +185,8 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
     <select id="sleep"><option value="0">aus</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option><option value="90">90 min</option><option value="120">120 min</option></select></div>
 </details>
 
-<details class="card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
-  <div class="eqtop"><select id="eqch"></select><label><input type="checkbox" id="eqlink" checked> <span id="eqlinkt">L/R gekoppelt</span></label><button id="eqreload" title="neu laden">&#x21bb;</button></div>
-  <canvas id="eqc"></canvas>
-  <div class="hint" style="margin-top:0">Punkte ziehen: waagerecht = Frequenz, senkrecht = Verstärkung. Änderungen wirken sofort; dauerhaft über <b>Preset speichern</b>.</div>
-  <div id="eqbands"></div>
-  <div class="eqsub" id="xowrap"><h2>Frequenzweiche</h2><div id="eqxo"></div></div>
-</details>
 
-<details class="card needdspi"><summary><h2>Ausgänge</h2></summary>
-  <div id="outs"></div>
-</details>
-
-<details class="card needdspi"><summary><h2>Testton</h2></summary>
+<details class="card needdspi" id="testcard"><summary><h2>Testton</h2></summary>
   <div class="row"><label>Testton</label><button class="sw red" id="tone"></button></div>
   <div class="msg" id="toneerr" style="color:var(--red);margin-top:0"></div>
   <div class="row"><label>Signal</label><select data-k="tonesig"><option value="0">Sinus</option><option value="1">Rosa Rauschen</option><option value="2">Rauschen wandernd</option><option value="3">Kanal-ID</option><option value="4">Sweep 20 Hz – 20 kHz</option></select></div>
@@ -183,8 +196,26 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="row"><label>Kanal</label><select data-k="tonechan" id="tonechan"></select></div>
   <div class="hint">Der Testton stoppt automatisch, wenn diese Seite geschlossen wird. Lautstärke und Ausgangspegel wirken weiterhin.</div>
 </details>
+</div>
 
-<details class="card"><summary><h2>Display</h2></summary>
+<details class="card needdspi" id="outcard"><summary><h2>Ausgänge</h2></summary>
+  <div id="outs"></div>
+</details>
+
+<details class="card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
+  <div class="eqtop"><select id="eqch"></select><label><input type="checkbox" id="eqlink" checked> <span id="eqlinkt">L/R gekoppelt</span></label><button id="eqreload" title="neu laden">&#x21bb;</button></div>
+  <canvas id="eqc"></canvas>
+  <div class="hint" style="margin-top:0">Punkte ziehen: waagerecht = Frequenz, senkrecht = Verstärkung. Änderungen wirken sofort; dauerhaft über <b>Preset speichern</b>.</div>
+  <div id="eqbands"></div>
+  <div class="eqsub" id="xowrap"><h2>Frequenzweiche</h2><div id="eqxo"></div></div>
+</details>
+
+
+
+
+
+<div class="col" id="c3">
+<details class="card" id="dispcard"><summary><h2>Display</h2></summary>
   <div class="rng"><div class="hd"><span>Helligkeit</span><span class="v" id="v-bright"></span></div>
     <input type="range" data-k="bright" min="10" max="100" step="10" data-u="%" data-set="change"></div>
   <div class="row"><label>Standby nach</label><select data-k="standby"><option value="0">aus</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">5 min</option><option value="4">10 min</option><option value="5">30 min</option></select></div>
@@ -212,13 +243,15 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
     <div class="field"><span>Benutzer</span><input type="text" id="muser" autocomplete="off"></div>
     <div class="field"><span>Passwort</span><input type="password" id="mpass" autocomplete="new-password"></div>
   </div>
+  <div class="row" style="margin-top:10px"><label>Befehls-Topics beim Verbinden melden<br><span class="src">legt in ioBroker die Objekte unter <i>set</i> an</span></label><button class="sw" id="mann"></button></div>
   <div class="btns"><button class="pri grow" id="mqttsave">MQTT speichern</button></div>
   <div class="msg" id="mqttmsg"></div>
 </details>
 
-<details class="card"><summary><h2>Status</h2></summary>
+<details class="card" id="statcard"><summary><h2>Status</h2></summary>
   <div class="kv" id="status"></div>
 </details>
+</div>
 
 <div class="foot" id="foot"></div>
 </main>
@@ -299,7 +332,7 @@ function renderConfig(c){
   $('netinfo').innerHTML=kv([['Status',n.ap?'Setup-Hotspot „'+n.apSsid+'“':n.wifiState],['Netz',n.ssid||'–'],['IP',n.ip?n.ip+'  ('+n.host+'.local)':'–'],['Signal',n.rssi?n.rssi+' dBm':'–'],['MQTT',n.mqttHost?(n.mqttConnected?'verbunden':'getrennt'):'aus']]);
   if(!$('ssid').value&&document.activeElement!==$('ssid'))$('ssid').value=n.ssid;
   $('wpass').placeholder=n.ssid?'leer lassen = bisheriges behalten':'WLAN-Passwort';
-  if(!$('mhost').dataset.init){$('mhost').dataset.init=1;$('mhost').value=n.mqttHost;$('mport').value=n.mqttPort;$('muser').value=n.mqttUser;$('mbase').value=n.mqttBase;$('mpass').placeholder=n.mqttHasPass?'gespeichert, leer = behalten':''}
+  if(!$('mhost').dataset.init){$('mhost').dataset.init=1;$('mhost').value=n.mqttHost;$('mport').value=n.mqttPort;$('muser').value=n.mqttUser;$('mbase').value=n.mqttBase;$('mpass').placeholder=n.mqttHasPass?'gespeichert, leer = behalten':'';setSw($('mann'),n.mqttAnnounce)}
   if(n.ap)$('netcard').open=true;
   // Status
   const st=c.status;
@@ -443,7 +476,8 @@ function scan(){fetch('/api/scan').then(r=>r.json()).then(j=>{if(j.scanning){set
 $('wifisave').onclick=()=>{const ss=$('ssid').value.trim(),pw=$('wpass').value;if(!ss){$('wifimsg').textContent='Bitte ein Netz eingeben oder auswählen.';return}
   const b=new URLSearchParams({ssid:ss,pass:pw});if(!pw&&C&&C.net.ssid===ss)b.append('keep','1');
   fetch('/api/wifi',{method:'POST',body:b}).then(r=>r.text()).then(()=>{$('wifimsg').textContent='Gespeichert. Das Bedienteil startet neu und verbindet sich mit „'+ss+'“. Danach ist es unter http://'+(C?C.net.host:'dspi-bedienteil')+'.local erreichbar.'}).catch(()=>{$('wifimsg').textContent='Fehler beim Speichern.'})};
-$('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.trim(),port:$('mport').value,user:$('muser').value.trim(),base:$('mbase').value.trim()});
+$('mann').onclick=()=>$('mann').classList.toggle('on');
+$('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.trim(),port:$('mport').value,user:$('muser').value.trim(),base:$('mbase').value.trim(),announce:$('mann').classList.contains('on')?1:0});
   if($('mpass').value)b.append('pass',$('mpass').value);else if(!$('muser').value.trim())b.append('clearpass','1');
   fetch('/api/mqtt',{method:'POST',body:b}).then(r=>r.text()).then(()=>{$('mqttmsg').textContent='Gespeichert. Verbindung wird aufgebaut …';setTimeout(loadConfig,2500)}).catch(()=>{$('mqttmsg').textContent='Fehler beim Speichern.'})};
 
@@ -451,6 +485,8 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
 function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('dot').classList.remove('on')}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
+if(matchMedia('(min-width:1200px)').matches)['outcard','dispcard','statcard'].forEach(id=>$(id).open=true);
+else if(matchMedia('(min-width:800px)').matches)['outcard','statcard'].forEach(id=>$(id).open=true);
 poll();loadConfig();loadRadioList();setTimeout(cfgLoop,5000);
 </script></body></html>
 )HTML";
