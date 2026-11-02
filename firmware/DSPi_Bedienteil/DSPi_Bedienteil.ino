@@ -28,6 +28,8 @@
 //   Senderliste in der Web-Oberflaeche unter "Radio". Beim Start schaltet das Bedienteil
 //   den DSPi-Eingang auf S/PDIF und beim Stoppen wieder zurueck (abschaltbar).
 
+#include <esp_partition.h>
+#include <FFat.h>             // vor LovyanGFX: Bilder fuer den Homescreen-Designer
 #include "config.h"
 #include "LGFX_TDisplayS3.h"
 #include <Preferences.h>
@@ -42,6 +44,7 @@
 #include "UiTypes.h"
 #include "WebPage.h"
 #include "Radio.h"
+#include "Layout.h"
 
 // ---------------- Pins und Konstanten -------------------------------------
 constexpr int PIN_UART_TX = 17;   // -> DSPi RX (RP2350 GP5)
@@ -95,6 +98,14 @@ WebServer web(80);
 WiFiClient mqttNet;
 PubSubClient mqtt(mqttNet);
 radio::Player radioP;
+// Homescreen-Layouts (Designer), Details im Abschnitt "Homescreen-Layout"
+lay::Layout layActive, layPreview;
+int laySlot = 0;
+uint32_t layPreviewUntil = 0;
+bool fatOk = false;
+char layNames[lay::SLOTS + 1][lay::NAME_LEN + 12];
+const char* layNameList[lay::SLOTS + 1];
+bool layUsed[lay::SLOTS + 1];
 
 struct State {
   bool online = false;
@@ -558,12 +569,14 @@ void radioService(uint32_t now) {
 
 // Radio-Symbol: Play-Dreieck wenn das Radio laeuft (blinkt beim Verbinden/Puffern,
 // orange bei Fehler), sonst ein gedimmtes Stopp-Quadrat. (x, cy) = linke Kante, Mitte.
-void drawRadioIcon(int x, int cy) {
-  if (!radioP.on()) { spr.fillRect(x + 1, cy - 4, 8, 8, DIM); return; }
+// size = Hoehe des Dreiecks (Standard 10), colOn/colOff = Farben fuer an/aus.
+void drawRadioIcon(int x, int cy, int size = 10, uint16_t colOn = ACC, uint16_t colOff = DIM) {
+  int hh = max(2, size / 2), sq = max(2, size * 8 / 10);
+  if (!radioP.on()) { spr.fillRect(x + 1, cy - sq / 2, sq, sq, colOff); return; }
   radio::State rs = radioP.state();
-  uint16_t col = rs == radio::ERROR ? TFT_ORANGE : ACC;
+  uint16_t col = rs == radio::ERROR ? TFT_ORANGE : colOn;
   bool show = rs == radio::PLAYING || rs == radio::ERROR || (millis() / 400) % 2;
-  if (show) spr.fillTriangle(x, cy - 5, x, cy + 5, x + 9, cy, col);
+  if (show) spr.fillTriangle(x, cy - hh, x, cy + hh, x + size * 9 / 10, cy, col);
 }
 
 // Text in ein Feld zeichnen; ist er zu lang, laeuft er als Lauftext durch.
@@ -877,6 +890,12 @@ void buildPage() {
       Item& sb = localItem("Standby nach", K_ENUM, cfg.standbyIdx, 0, 5, 1, applyStandbyIdx); sb.labels = STANDBY_LABELS;
       Item& sh = localItem("Standby-Helligkeit", K_FLOAT, cfg.standbyBright, 0, 50, 5, applyStandbyBright); sh.unit = "%";
       Item& nl = localItem("Nacht-Limit", K_FLOAT, cfg.nightLimit, -50, 0, 1, applyNightLimit); nl.unit = "dB"; nl.live = false;
+      Item& ly = localItem("Homescreen", K_ENUM, laySlot, 0, lay::SLOTS, 1, [](Item& it) {
+        int want = (int)it.val;
+        layActivate(want); it.val = laySlot;
+        if (laySlot != want) showToast("Layout ist leer");
+      });
+      ly.labels = layNameList;
       localItem("WLAN-Setup-Hotspot", K_TOGGLE, apMode, 0, 1, 1, applyWifiSetup);
       addItem("Zurueck", K_BACK);
       break;
@@ -1134,7 +1153,7 @@ static const char* const CMD_KEYS[] = {
   "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
   "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
   "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
-  "radio", "station", "radiostep", "radioauto", "radiogain"};
+  "radio", "station", "radiostep", "radioauto", "radiogain", "layout"};
 
 // Eingaben pruefen, bevor sie an die DSPi gehen. ioBroker schickt z. B. "NaN" fuer
 // leere Zahlen-Objekte; atof("NaN") waere NaN und wuerde die Lautstaerke zerschiessen.
@@ -1172,6 +1191,7 @@ bool handleCommand(const char* key, const char* val) {
   if (!strcmp(key, "radiostep"))      { int d = atoi(val); if (!d) return false; radioP.step(d < 0 ? -1 : 1); dirty = true; return true; }
   if (!strcmp(key, "radioauto"))      { radioP.setAutoInput(parseBool(val, radioP.autoIn())); return true; }
   if (!strcmp(key, "radiogain"))      { radioP.setGainDb(atof(val)); return true; }
+  if (!strcmp(key, "layout"))         { int n = atoi(val); if (n < 0 || n > lay::SLOTS || !layUsed[n]) return false; layActivate(n); return true; }
   if (!st.online) return false;
   uint8_t o; const char* rest;
   // ---- Bedienung ----
@@ -1328,6 +1348,14 @@ void sendConfig() {
     j.add("%s\"%s\"", i ? "," : "", esc);
   }
   j.add("]},");
+  j.add("\"layout\":{\"active\":%d,", laySlot);
+  j.boolean("fat", fatOk);
+  j.add("\"slots\":[");
+  for (int i = 0; i <= lay::SLOTS; i++) {
+    char esc[48]; jsonEscape(esc, sizeof esc, layNames[i]);
+    j.add("%s{\"n\":%d,\"name\":\"%s\",\"used\":%s}", i ? "," : "", i, esc, layUsed[i] ? "true" : "false");
+  }
+  j.add("]},");
   j.add("\"display\":{\"bright\":%u,\"standby\":%u,\"standbyBright\":%u,\"nightLimit\":%d},",
         cfg.brightness, cfg.standbyIdx, cfg.standbyBright, (int)cfg.nightLimit);
   j.add("\"net\":{");
@@ -1462,6 +1490,37 @@ void handleEqSet() {
 
 void markWeb() { lastWebPoll = millis(); }
 
+// ---- Bild-Upload (PNG, im Browser schon passend verkleinert) ----
+File imgUploadFile;
+bool imgUploadOk = false;
+const char* imgUploadErr = "";
+void handleImgUpload() {
+  HTTPUpload& up = web.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    imgUploadOk = false; imgUploadErr = "Upload fehlgeschlagen";
+    String n = up.filename;
+    int sl = n.lastIndexOf('/'); if (sl >= 0) n = n.substring(sl + 1);
+    String clean;
+    for (char c : n) if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.') clean += c;
+    if (!clean.endsWith(".png")) clean += ".png";
+    if (clean.length() > 36) clean = clean.substring(clean.length() - 36);
+    if (!fatOk) { imgUploadErr = "Kein Dateisystem"; return; }
+    imgUploadFile = FFat.open("/img/" + clean, "w");
+    if (!imgUploadFile) { imgUploadErr = "Datei konnte nicht angelegt werden"; return; }
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (imgUploadFile) {
+      if (up.totalSize > 400 * 1024) { imgUploadFile.close(); imgUploadErr = "Bild zu gross (max. 400 KB)"; return; }
+      imgUploadFile.write(up.buf, up.currentSize);
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (imgUploadFile) { imgUploadFile.close(); imgUploadOk = up.totalSize <= 400 * 1024; }
+    imgCacheClear();
+    dirty = true;
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    if (imgUploadFile) imgUploadFile.close();
+  }
+}
+
 void setupWeb() {
   if (webStarted) return;
   webStarted = true;
@@ -1479,6 +1538,98 @@ void setupWeb() {
     if (!any) { web.send(400, "text/plain", "unbekannter Befehl oder DSPi offline"); return; }
     sendState();
   });
+  // ---- Homescreen-Designer ----
+  web.on("/api/layout", HTTP_GET, []() {
+    markWeb();
+    static lay::Layout L;
+    int slot = web.arg("slot").toInt();
+    if (slot < 0 || slot > lay::SLOTS) slot = 0;
+    if (!slot || !fatOk || !lay::load(FFat, slot, L)) {
+      lay::defaults(L);
+      if (slot) snprintf(L.name, sizeof L.name, "Layout %d", slot);
+    }
+    String t; lay::serialize(L, t);
+    web.sendHeader("Cache-Control", "no-store");
+    web.send(200, "text/plain; charset=utf-8", t);
+  });
+  web.on("/api/layout/preview", HTTP_POST, []() {
+    markWeb();
+    if (web.hasArg("end")) { layPreviewUntil = 0; dirty = true; web.send(200, "text/plain", "ok"); return; }
+    char err[64] = "";
+    if (!lay::parse(web.arg("l").c_str(), layPreview, err, sizeof err)) { web.send(400, "text/plain; charset=utf-8", err); return; }
+    layPreviewUntil = millis() + 60000;   // ohne neue Vorschau nach 60 s zurueck zum gespeicherten Layout
+    if (standby) wake();
+    lastActivity = millis();
+    if (screen == SCR_MENU) closeMenu();
+    dirty = true;
+    web.send(200, "text/plain", "ok");
+  });
+  web.on("/api/layout/save", HTTP_POST, []() {
+    markWeb();
+    static lay::Layout L;
+    int slot = web.arg("slot").toInt();
+    char err[64] = "";
+    if (!fatOk) { web.send(400, "text/plain; charset=utf-8", "Kein Dateisystem (Partitionsschema mit FATFS waehlen)"); return; }
+    if (slot < 1 || slot > lay::SLOTS) { web.send(400, "text/plain; charset=utf-8", "Speicherplatz 1-4 waehlen"); return; }
+    if (!lay::parse(web.arg("l").c_str(), L, err, sizeof err)) { web.send(400, "text/plain; charset=utf-8", err); return; }
+    if (!lay::save(FFat, slot, L)) { web.send(500, "text/plain; charset=utf-8", "Speichern fehlgeschlagen"); return; }
+    layRefreshNames();
+    layPreviewUntil = 0;
+    layActivate(slot);
+    web.send(200, "text/plain; charset=utf-8", "gespeichert und aktiviert");
+  });
+  web.on("/api/layout/delete", HTTP_POST, []() {
+    markWeb();
+    int slot = web.arg("slot").toInt();
+    if (!fatOk || slot < 1 || slot > lay::SLOTS) { web.send(400, "text/plain", "ungueltig"); return; }
+    FFat.remove(lay::path(slot));
+    layRefreshNames();
+    if (laySlot == slot) layActivate(0);
+    web.send(200, "text/plain; charset=utf-8", "geloescht");
+  });
+  web.on("/api/imgs", HTTP_GET, []() {
+    markWeb();
+    static char buf[2048];
+    Json j(buf, sizeof buf);
+    j.add("{");
+    j.boolean("fat", fatOk);
+    j.add("\"free\":%lu,\"imgs\":[", fatOk ? (unsigned long)FFat.freeBytes() : 0UL);
+    if (fatOk) {
+      File d = FFat.open("/img");
+      bool first = true;
+      if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+        char esc[64]; jsonEscape(esc, sizeof esc, f.name());
+        int w = 0, h = 0; char pth[56]; snprintf(pth, sizeof pth, "/img/%s", f.name()); pngSize(pth, w, h);
+        j.add("%s{\"n\":\"%s\",\"s\":%u,\"w\":%d,\"h\":%d}", first ? "" : ",", esc, (unsigned)f.size(), w, h);
+        first = false;
+      }
+    }
+    j.add("]}");
+    web.sendHeader("Cache-Control", "no-store");
+    web.send(200, "application/json", buf);
+  });
+  web.on("/api/img", HTTP_GET, []() {
+    String n = web.arg("n");
+    if (!fatOk || n.indexOf('/') >= 0 || n.indexOf("..") >= 0) { web.send(404, "text/plain", ""); return; }
+    File f = FFat.open("/img/" + n, "r");
+    if (!f) { web.send(404, "text/plain", ""); return; }
+    web.streamFile(f, "image/png");
+    f.close();
+  });
+  web.on("/api/img", HTTP_POST, []() {
+    markWeb();
+    web.send(imgUploadOk ? 200 : 400, "text/plain; charset=utf-8", imgUploadOk ? "hochgeladen" : imgUploadErr);
+  }, handleImgUpload);
+  web.on("/api/imgdel", HTTP_POST, []() {
+    markWeb();
+    String n = web.arg("n");
+    if (!fatOk || !n.length() || n.indexOf('/') >= 0 || n.indexOf("..") >= 0) { web.send(400, "text/plain", "ungueltig"); return; }
+    FFat.remove("/img/" + n);
+    imgCacheClear();
+    dirty = true;
+    web.send(200, "text/plain; charset=utf-8", "geloescht");
+  });
+
   // Senderliste als Text: eine Zeile pro Sender, "Name | URL"
   web.on("/api/radiolist", HTTP_GET, []() {
     markWeb(); String t; radioP.listText(t);
@@ -2053,18 +2204,20 @@ uint16_t volGradient(float t) {
                 col[i][1] + (col[i + 1][1] - col[i][1]) * f,
                 col[i][2] + (col[i + 1][2] - col[i][2]) * f);
 }
-void drawVolumeBar(int x0, int y0, int W, int H, int w) {
-  const int r = 4;
+void drawVolumeBar(int x0, int y0, int W, int H, int w, bool grad = true, uint16_t solid = ACC,
+                   uint16_t frame = DIM, bool nightMark = true) {
+  if (W < 2 || H < 2) return;
+  const int r = min(4, H / 2);
   w = constrain(w, 0, W);   // Schutz gegen ungueltige Werte (NaN -> riesige Schleife)
-  spr.drawRoundRect(x0, y0, W, H, r, DIM);
+  spr.drawRoundRect(x0, y0, W, H, r, frame);
   for (int c = 0; c < w; c++) {
     int d = min(c, w - 1 - c);   // Abstand zum naechsten Ende -> runde Enden
     int inset = 0;
     if (d < r) { float k = r - d - 0.5f; inset = (int)roundf(r - sqrtf(r * r - k * k)); }
-    uint16_t col = st.mute ? DIM : volGradient((float)c / (W - 1));
+    uint16_t col = st.mute ? DIM : (grad ? volGradient((float)c / (W - 1)) : solid);
     spr.drawFastVLine(x0 + c, y0 + inset, H - 2 * inset, col);
   }
-  if (night.on) {  // Markierung fuer das Nacht-Limit
+  if (night.on && nightMark) {  // Markierung fuer das Nacht-Limit
     float f = (constrain((float)cfg.nightLimit, BAR_MIN, VOL_MAX) - BAR_MIN) / (VOL_MAX - BAR_MIN);
     int x = x0 + (int)(f * (W - 1));
     spr.drawFastVLine(x, y0 - 3, H + 6, TFT_WHITE);
@@ -2072,8 +2225,8 @@ void drawVolumeBar(int x0, int y0, int W, int H, int w) {
 }
 
 // Pegelbalken im Bereich x0..x0+w, y0..y0+h
-void drawMeters(int x0, int y0, int w, int h) {
-  if (!numMeters) return;
+void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCol = ACC) {
+  if (!numMeters || h < 4) return;
   const int gap = 2, groupGap = 6;
   int nOut = numMeters - 2;
   int avail = w - gap * (numMeters - 1) - (nOut > 0 ? groupGap - gap : 0);
@@ -2103,8 +2256,10 @@ void drawMeters(int x0, int y0, int w, int h) {
       int yh = yOf(m.hold);
       spr.fillRect(x, yh, bw, 2, m.hold > -0.1f ? M_RED : TFT_WHITE);
     }
-    spr.setTextColor(i < 2 ? TFT_LIGHTGREY : ACC, BG);
-    spr.drawString(m.label, x + bw / 2, y0 + h + 3);
+    if (labels) {
+      spr.setTextColor(i < 2 ? TFT_LIGHTGREY : outCol);   // ohne Hintergrund (eigene Layout-Farben)
+      spr.drawString(m.label, x + bw / 2, y0 + h + 3);
+    }
     x += bw + gap;
   }
 }
@@ -2143,11 +2298,305 @@ void drawStandby() {
   spr.pushSprite(0, 0);
 }
 
-void drawMain() {
-  spr.fillSprite(BG);
-  drawHeader();
+// ---------------- Homescreen-Layout (Designer) ----------------------------
+// Die Hauptanzeige wird aus einem Layout gezeichnet (siehe Layout.h). Slot 0 ist das
+// eingebaute Standardlayout, 1..4 eigene Layouts im FFat. Waehrend der Designer in der
+// Web-Oberflaeche offen ist, zeigt das Display die Vorschau (live).
 
+const lay::Layout& layCurrent() {
+  return (int32_t)(layPreviewUntil - millis()) > 0 ? layPreview : layActive;
+}
+
+void layRefreshNames() {
+  for (int s = 0; s <= lay::SLOTS; s++) {
+    layUsed[s] = (s == 0);
+    if (s == 0) strlcpy(layNames[0], "Standard", sizeof layNames[0]);
+    else snprintf(layNames[s], sizeof layNames[s], "Layout %d (leer)", s);
+    if (s && fatOk) {
+      File f = FFat.open(lay::path(s), "r");
+      if (f) {
+        String first = f.readStringUntil('\n'); f.close();
+        layUsed[s] = true;
+        if (first.startsWith("N|")) snprintf(layNames[s], sizeof layNames[s], "%s", first.c_str() + 2);
+        else snprintf(layNames[s], sizeof layNames[s], "Layout %d", s);
+      }
+    }
+    layNameList[s] = layNames[s];
+  }
+}
+
+void layActivate(int slot) {
+  static lay::Layout tmp;   // statisch: 2 KB nicht auf den Stack
+  if (slot < 0 || slot > lay::SLOTS) slot = 0;
+  if (slot && (!fatOk || !lay::load(FFat, slot, tmp))) slot = 0;
+  if (!slot) lay::defaults(tmp);
+  layActive = tmp;
+  laySlot = slot;
+  if (prefs.getUChar("lay", 0) != slot) prefs.putUChar("lay", slot);
+  dirty = true;
+}
+
+void layBegin() {
+  fatOk = FFat.begin(false);
+  if (!fatOk && esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, nullptr)) {
+    // Erster Start mit FAT-Partition: einmalig formatieren (kann einige Sekunden dauern)
+    Serial.println("FFat wird eingerichtet ...");
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM); tft.setFont(&fonts::Font2); tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.drawString("Speicher wird eingerichtet ...", 160, 85);
+    analogWrite(PIN_LCD_BL, map(cfg.brightness, 0, 100, 0, 255));
+    fatOk = FFat.begin(true);
+    analogWrite(PIN_LCD_BL, 0);
+    tft.fillScreen(TFT_BLACK);
+  }
+  if (!fatOk) Serial.println("FFat nicht verfuegbar - nur Standardlayout (Partitionsschema mit FATFS waehlen)");
+  else FFat.mkdir("/img");
+  layRefreshNames();
+  layActivate(prefs.getUChar("lay", 0));
+}
+
+// ---- Schriften (Index wie im Designer) ----
+const lgfx::IFont* layFont(uint8_t id) {
+  switch (id) {
+    case 0:  return &fonts::Font0;              // 6x8
+    case 1:  return &fonts::Font2;              // 16 px
+    case 2:  return &fonts::Font4;              // 26 px
+    case 3:  return &fonts::Font7;              // 7-Segment 48 px (nur Ziffern)
+    case 4:  return &fonts::FreeSans9pt7b;
+    case 5:  return &fonts::FreeSans12pt7b;
+    case 6:  return &fonts::FreeSans18pt7b;
+    case 7:  return &fonts::FreeSans24pt7b;
+    case 8:  return &fonts::FreeSansBold9pt7b;
+    case 9:  return &fonts::FreeSansBold12pt7b;
+    case 10: return &fonts::FreeSansBold18pt7b;
+    case 11: return &fonts::FreeSansBold24pt7b;
+    default: return &fonts::Font2;
+  }
+}
+
+// ---- Platzhalter ----
+void layBadges(char* b, size_t n) {
+  b[0] = 0;
+  int rem = sleepRemainingMin();
+  if (apMode) snprintf(b, n, "WLAN-Setup");
+  else if (night.on && rem) snprintf(b, n, "Nacht  Sleep %d'", rem);
+  else if (night.on) snprintf(b, n, "Nacht");
+  else if (rem) snprintf(b, n, "Sleep %d min", rem);
+  else if (sleepT.fading) snprintf(b, n, "blendet aus");
+}
+
+// Ersetzt {name} durch aktuelle Werte; unbekannte Platzhalter bleiben stehen.
+void layExpand(const char* in, char* out, size_t n) {
+  size_t o = 0;
+  auto put = [&](const char* v) { while (*v && o + 1 < n) out[o++] = *v++; };
+  while (*in && o + 1 < n) {
+    if (*in != '{') { out[o++] = *in++; continue; }
+    const char* e = strchr(in, '}');
+    if (!e || e - in > 12) { out[o++] = *in++; continue; }
+    char k[14]; size_t kl = e - in - 1; memcpy(k, in + 1, kl); k[kl] = 0;
+    char v[112] = "";
+    struct tm t;
+    if (!strcmp(k, "pnum")) snprintf(v, sizeof v, "%u", st.preset + 1);
+    else if (!strcmp(k, "pname")) snprintf(v, sizeof v, "%s", st.presetName);
+    else if (!strcmp(k, "source")) {
+      if (radioP.on()) {
+        if (radioP.state() == radio::PLAYING) snprintf(v, sizeof v, "Radio  %s", radioP.stationName(radioP.current()));
+        else if (radioP.state() == radio::ERROR) { char er[48]; radioP.error(er, sizeof er); snprintf(v, sizeof v, "Radio  %s", er); }
+        else snprintf(v, sizeof v, "Radio  %s", radioP.stateText());
+      } else snprintf(v, sizeof v, "%s", st.source);
+    }
+    else if (!strcmp(k, "input")) snprintf(v, sizeof v, "%s", st.source);
+    else if (!strcmp(k, "station")) { if (radioP.on()) snprintf(v, sizeof v, "%s", radioP.stationName(radioP.current())); }
+    else if (!strcmp(k, "title")) { if (radioP.on()) radioP.title(v, sizeof v); }
+    else if (!strcmp(k, "rstate")) snprintf(v, sizeof v, "%s", radioP.on() ? radioP.stateText() : "aus");
+    else if (!strcmp(k, "badges")) layBadges(v, sizeof v);
+    else if (!strcmp(k, "clock")) {
+      if (apMode) snprintf(v, sizeof v, "WLAN %s  ->  %s", AP_SSID, WiFi.softAPIP().toString().c_str());
+      else if (timeValid(&t)) strftime(v, sizeof v, "%H:%M", &t);
+      else snprintf(v, sizeof v, "%s", st.fw);
+    }
+    else if (!strcmp(k, "time")) { if (timeValid(&t)) strftime(v, sizeof v, "%H:%M", &t); }
+    else if (!strcmp(k, "timesec")) { if (timeValid(&t)) strftime(v, sizeof v, "%H:%M:%S", &t); }
+    else if (!strcmp(k, "date")) { if (timeValid(&t)) strftime(v, sizeof v, "%d.%m.%Y", &t); }
+    else if (!strcmp(k, "weekday")) {
+      static const char* const WD[] = {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"};
+      if (timeValid(&t)) snprintf(v, sizeof v, "%s", WD[t.tm_wday % 7]);
+    }
+    else if (!strcmp(k, "vol")) {
+      float sh = isnan(volTarget) ? st.volume : volTarget;
+      if (st.mute) snprintf(v, sizeof v, "MUTE"); else if (isfinite(sh)) snprintf(v, sizeof v, "%.1f", sh);
+    }
+    else if (!strcmp(k, "cpu")) snprintf(v, sizeof v, "%u", (unsigned)max(st.cpu0, st.cpu1));
+    else if (!strcmp(k, "mode")) snprintf(v, sizeof v, "%s", USE_MASTER_VOLUME ? "Master" : "User");
+    else if (!strcmp(k, "temp")) { if (!isnan(sinfo.tempC)) snprintf(v, sizeof v, "%.1f", sinfo.tempC); }
+    else if (!strcmp(k, "ip")) { if (WiFi.status() == WL_CONNECTED) snprintf(v, sizeof v, "%s", WiFi.localIP().toString().c_str()); }
+    else if (!strcmp(k, "rssi")) { if (WiFi.status() == WL_CONNECTED) snprintf(v, sizeof v, "%d", WiFi.RSSI()); }
+    else if (!strcmp(k, "fw")) snprintf(v, sizeof v, "%s", st.fw);
+    else if (!strcmp(k, "buf")) snprintf(v, sizeof v, "%d", radioP.bufferPct());
+    else { put("{"); put(k); put("}"); in = e + 1; continue; }
+    put(v);
+    in = e + 1;
+  }
+  out[o] = 0;
+}
+
+// ---- Bilder (PNG im FFat, einmal dekodiert und im PSRAM zwischengespeichert) ----
+constexpr uint16_t IMG_KEY = 0x0821;   // Schluesselfarbe fuer transparente Bereiche
+struct ImgCache { char name[40] = ""; int16_t w = 0, h = 0; LGFX_Sprite* spr = nullptr; bool failed = false; };
+ImgCache imgCache[6];
+
+void imgCacheClear() {
+  for (auto& c : imgCache) { if (c.spr) { c.spr->deleteSprite(); delete c.spr; } c = ImgCache(); }
+}
+
+bool pngSize(const char* path, int& w, int& h) {
+  File f = FFat.open(path, "r");
+  if (!f) return false;
+  uint8_t b[24]; bool ok = f.read(b, 24) == 24 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G';
+  f.close();
+  if (!ok) return false;
+  w = (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19];
+  h = (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23];
+  return w > 0 && h > 0 && w < 4096 && h < 4096;
+}
+
+LGFX_Sprite* imgGet(const char* name, int w, int h) {
+  if (!fatOk || !name[0]) return nullptr;
+  for (auto& c : imgCache)
+    if (!strcmp(c.name, name) && (w <= 0 || c.w == w) && (h <= 0 || c.h == h)) return c.failed ? nullptr : c.spr;
+  // freien (oder aeltesten) Platz nehmen
+  static int next = 0;
+  ImgCache& c = imgCache[next]; next = (next + 1) % 6;
+  if (c.spr) { c.spr->deleteSprite(); delete c.spr; }
+  c = ImgCache();
+  strlcpy(c.name, name, sizeof c.name);
+  char path[56]; snprintf(path, sizeof path, "/img/%s", name);
+  int ow, oh;
+  if (!pngSize(path, ow, oh)) { c.failed = true; return nullptr; }
+  if (w <= 0 || h <= 0) { w = ow; h = oh; }
+  w = min(w, 320); h = min(h, 240);
+  c.w = w; c.h = h;
+  c.spr = new LGFX_Sprite(&tft);
+  c.spr->setPsram(true);
+  c.spr->setColorDepth(16);
+  if (!c.spr->createSprite(w, h)) { delete c.spr; c.spr = nullptr; c.failed = true; return nullptr; }
+  c.spr->fillSprite(IMG_KEY);
+  c.spr->drawPngFile(FFat, path, 0, 0, w, h, 0, 0, w / (float)ow, h / (float)oh);
+  return c.spr;
+}
+
+// ---- Elemente zeichnen ----
+void layText(const lay::El& e) {
+  char t[160]; layExpand(e.text, t, sizeof t);
+  if (!t[0]) return;
+  spr.setFont(layFont(e.font));
+  spr.setTextSize(max(1, (int)e.size));
+  uint16_t col = e.c1;
+  if ((e.flags & lay::F3) && radioP.on()) col = radioP.state() == radio::ERROR ? TFT_ORANGE : ACC;
+  int tw = spr.textWidth(t), fh = spr.fontHeight();
+  bool marq = (e.flags & lay::F1) && e.w > 0 && tw > e.w;
+  int hx = e.datum & 3, vy = e.datum >> 2;          // 0 links/oben, 1 Mitte, 2 rechts/unten
+  int bw = marq ? e.w : tw;
+  int bx = e.x - (hx == 1 ? bw / 2 : hx == 2 ? bw : 0);
+  int by = e.y - (vy == 1 ? fh / 2 : vy == 2 ? fh : 0);
+  if (e.flags & lay::F2) spr.fillRect(bx - 3, by - 2, bw + 6, fh + 4, e.c2);
+  spr.setTextColor(col);
+  spr.setTextDatum(TL_DATUM);
+  if (marq) {
+    const int gap = 40;
+    int off = (millis() / 40) % (tw + gap);
+    spr.setClipRect(bx, by, bw, fh + 2);
+    spr.drawString(t, bx - off, by);
+    spr.drawString(t, bx - off + tw + gap, by);
+    spr.clearClipRect();
+  } else {
+    spr.drawString(t, bx, by);
+  }
+}
+
+void layVolume(const lay::El& e) {
+  float shown = isnan(volTarget) ? st.volume : volTarget;
+  if (!isfinite(shown)) shown = VOL_MIN;
+  spr.setTextDatum(e.datum);
+  if (st.mute || shown <= -128.0f) {
+    spr.setFont(&fonts::Font4); spr.setTextSize(2 * max(1, (int)e.size));
+    spr.setTextColor(e.c2);
+    spr.drawString("MUTE", e.x, e.y);
+    return;
+  }
+  const lgfx::IFont* f = layFont(e.font);
+  spr.setFont(f); spr.setTextSize(max(1, (int)e.size));
+  spr.setTextColor(e.c1);
+  char v[12]; snprintf(v, sizeof v, "%.1f", shown);
+  int tw = spr.textWidth(v), fh = spr.fontHeight();
+  spr.drawString(v, e.x, e.y);
+  if (e.flags & lay::F1) {
+    int hx = e.datum & 3, vy = e.datum >> 2;
+    int right = e.x + (hx == 0 ? tw : hx == 1 ? tw / 2 : 0);
+    int bottom = e.y + (vy == 0 ? fh : vy == 1 ? fh / 2 : 0);
+    spr.setFont(&fonts::Font2); spr.setTextSize(1);
+    spr.setTextColor(TFT_LIGHTGREY);
+    spr.setTextDatum(BL_DATUM);
+    spr.drawString("dB", right + 4, bottom);
+  }
+}
+
+bool layVisible(const lay::El& e) {
+  if (e.cond == lay::C_RADIO_ON) return radioP.on();
+  if (e.cond == lay::C_RADIO_OFF) return !radioP.on();
+  return true;
+}
+
+void drawLayout(const lay::Layout& L) {
+  for (int i = 0; i < L.n; i++) {
+    const lay::El& e = L.el[i];
+    if (!layVisible(e)) continue;
+    switch (e.type) {
+      case lay::T_TEXT: layText(e); break;
+      case lay::T_VOLUME: layVolume(e); break;
+      case lay::T_METERS: drawMeters(e.x, e.y, max(10, (int)e.w), max(8, (int)e.h), e.flags & lay::F1, e.c1); break;
+      case lay::T_VOLBAR: {
+        float shown = isnan(volTarget) ? st.volume : volTarget;
+        if (!isfinite(shown)) shown = VOL_MIN;
+        float f = (constrain(shown, BAR_MIN, VOL_MAX) - BAR_MIN) / (VOL_MAX - BAR_MIN);
+        drawVolumeBar(e.x, e.y, e.w, e.h, (int)(f * e.w), e.flags & lay::F1, e.c1, e.c2, e.flags & lay::F2);
+        break;
+      }
+      case lay::T_DOTS: {
+        int r = max(1, (int)e.size), step = r * 3;
+        for (int k = 0; k < 10; k++) {
+          int x = e.x + k * step;
+          if (k == st.preset) spr.fillCircle(x, e.y, r, e.c1);
+          else if (st.presetMask & (1u << k)) spr.drawCircle(x, e.y, r, e.c2);
+          else spr.drawCircle(x, e.y, max(1, r / 2), DIM);
+        }
+        break;
+      }
+      case lay::T_RADIOICON: drawRadioIcon(e.x, e.y, max(4, (int)e.size), e.c1, e.c2); break;
+      case lay::T_RECT:
+        if (e.w > 0 && e.h > 0) {
+          if (e.flags & lay::F1) spr.fillRoundRect(e.x, e.y, e.w, e.h, e.size, e.c1);
+          else spr.drawRoundRect(e.x, e.y, e.w, e.h, e.size, e.c1);
+        }
+        break;
+      case lay::T_LINE:
+        if (e.size > 1) spr.drawWideLine(e.x, e.y, e.x + e.w, e.y + e.h, e.size / 2.0f, e.c1);
+        else spr.drawLine(e.x, e.y, e.x + e.w, e.y + e.h, e.c1);
+        break;
+      case lay::T_IMAGE: {
+        LGFX_Sprite* im = imgGet(e.text, e.w, e.h);
+        if (im) im->pushSprite(&spr, e.x, e.y, IMG_KEY);
+        break;
+      }
+      default: break;
+    }
+  }
+}
+
+void drawMain() {
   if (!st.online) {
+    spr.fillSprite(BG);
+    drawHeader();
     spr.setTextDatum(MC_DATUM);
     spr.setTextColor(TFT_ORANGE, BG);
     spr.setTextFont(4);
@@ -2159,86 +2608,10 @@ void drawMain() {
     return;
   }
 
-  // Quelle / Format links, Nachtmodus und Sleep-Timer rechts
-  spr.setTextDatum(TL_DATUM);
-  spr.setTextFont(2);
-  spr.setTextColor(TFT_LIGHTGREY, BG);
-  bool radioShown = radioP.on();
-  drawRadioIcon(8, 34);
-  if (radioShown) {
-    char rl[48];
-    if (radioP.state() == radio::PLAYING) snprintf(rl, sizeof rl, "Radio  %s", radioP.stationName(radioP.current()));
-    else if (radioP.state() == radio::ERROR) { char e[40]; radioP.error(e, sizeof e); snprintf(rl, sizeof rl, "Radio  %s", e); }
-    else snprintf(rl, sizeof rl, "Radio  %s", radioP.stateText());
-    spr.setTextColor(radioP.state() == radio::ERROR ? TFT_ORANGE : ACC, BG);
-    spr.drawString(rl, 22, 26);
-    spr.setTextColor(TFT_LIGHTGREY, BG);
-  } else {
-    spr.drawString(st.source, 22, 26);
-  }
-  char badge[32] = "";
-  int rem = sleepRemainingMin();
-  if (night.on && rem) snprintf(badge, sizeof badge, "Nacht  Sleep %d'", rem);
-  else if (night.on) snprintf(badge, sizeof badge, "Nacht");
-  else if (rem) snprintf(badge, sizeof badge, "Sleep %d min", rem);
-  else if (sleepT.fading) snprintf(badge, sizeof badge, "blendet aus");
-  if (apMode) snprintf(badge, sizeof badge, "WLAN-Setup");
-  if (badge[0]) {
-    spr.setTextDatum(TR_DATUM);
-    spr.setTextColor(ACC, BG);
-    spr.drawString(badge, 312, 26);
-  }
-
-  float shown = isnan(volTarget) ? st.volume : volTarget;
-
-  // Grosse Lautstaerke (linker Bereich)
-  const int cx = 108, cy = 78;
-  spr.setTextDatum(MC_DATUM);
-  if (st.mute || shown <= -128.0f) {
-    spr.setTextColor(TFT_RED, BG);
-    spr.setTextFont(4);
-    spr.setTextSize(2);
-    spr.drawString("MUTE", cx, cy);
-    spr.setTextSize(1);
-  } else {
-    spr.setTextColor(TFT_WHITE, BG);
-    spr.setTextFont(7);  // 7-Segment-Font, nur Ziffern . - :
-    char v[12]; snprintf(v, sizeof v, "%.1f", shown);
-    int tw = spr.textWidth(v, &fonts::Font7);
-    spr.drawString(v, cx, cy);
-    spr.setTextFont(2);
-    spr.setTextColor(TFT_LIGHTGREY, BG);
-    spr.setTextDatum(BL_DATUM);
-    spr.drawString("dB", cx + tw / 2 + 4, cy + 24);
-  }
-
-  // Titel vom Sender (links unter der Lautstaerke)
-  if (radioShown) {
-    char t[96]; radioP.title(t, sizeof t);
-    if (t[0]) drawMarquee(t, 8, 108, 206, TFT_LIGHTGREY);
-  }
-
-  // Pegelanzeige (rechter Bereich)
-  drawMeters(222, 48, 90, 64);
-
-  // Lautstaerkebalken
-  float f = (constrain(shown, BAR_MIN, VOL_MAX) - BAR_MIN) / (VOL_MAX - BAR_MIN);
-  drawVolumeBar(10, 130, 300, 12, (int)(f * 300));
-
-  // Fusszeile: Uhrzeit (sonst Firmware) links, CPU rechts
-  spr.setTextDatum(BL_DATUM);
-  spr.setTextFont(1);
-  spr.setTextColor(FOOT, BG);
-  struct tm t;
-  if (apMode) {
-    char a[48]; snprintf(a, sizeof a, "WLAN %s  ->  %s", AP_SSID, WiFi.softAPIP().toString().c_str());
-    spr.setTextColor(ACC, BG); spr.drawString(a, 10, 166); spr.setTextColor(FOOT, BG);
-  }
-  else if (timeValid(&t)) { char clk[8]; strftime(clk, sizeof clk, "%H:%M", &t); spr.drawString(clk, 10, 166); }
-  else spr.drawString(st.fw, 10, 166);
-  char r[32]; snprintf(r, sizeof r, "CPU %u%%  %s", (unsigned)max(st.cpu0, st.cpu1), USE_MASTER_VOLUME ? "Master" : "User");
-  spr.setTextDatum(BR_DATUM);
-  spr.drawString(r, 310, 166);
+  const lay::Layout& L = layCurrent();
+  spr.fillSprite(L.bg);
+  drawLayout(L);
+  spr.setTextSize(1);
 
   // Clip-Warnung: roter Rand blinkt
   uint32_t now = millis();
@@ -2414,6 +2787,7 @@ void setup() {
 
   netSetup();                       // verbindet im Hintergrund
   radioP.begin(PIN_SPDIF, prefs);   // spielt weiter, wenn es vor dem Ausschalten lief
+  layBegin();                       // Homescreen-Layouts (FFat)
   playIntro();
   st.online = connectDspi();
   lastActivity = millis();
@@ -2431,6 +2805,9 @@ void loop() {
   if (!tt.running) toneFromWeb = false;
 
   if (st.online) radioService(now);
+  static bool previewWas = false;
+  bool previewNow = (int32_t)(layPreviewUntil - millis()) > 0;
+  if (previewNow != previewWas) { previewWas = previewNow; dirty = true; }
 
   if (!st.online) {
     screen = SCR_MAIN;

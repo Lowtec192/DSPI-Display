@@ -2,6 +2,8 @@
 // API: /api/state (Zustand, schnell), /api/config (alle Einstellungen),
 //      /api/cmd?key=wert (Befehle), /api/scan (WLAN-Scan), POST /api/wifi, POST /api/mqtt,
 //      GET/POST /api/radiolist (Senderliste als Text, eine Zeile "Name | URL")
+//      Designer: GET /api/layout?slot=, POST /api/layout/preview|save|delete,
+//      GET /api/imgs, GET/POST /api/img, POST /api/imgdel
 #pragma once
 
 static const char WEB_PAGE[] = R"HTML(<!doctype html>
@@ -106,22 +108,46 @@ details[open]>summary{margin-bottom:10px}
 #app{display:flex;flex-direction:column}
 .col{display:contents}
 #apcard{order:0}#main{order:1}#radiocard{order:2}#presetcard{order:3}#klangcard{order:4}#eqcard{order:5}
-#outcard{order:6}#testcard{order:7}#dispcard{order:8}#netcard{order:9}#statcard{order:10}#foot{order:11}
+#outcard{order:6}#testcard{order:7}#dispcard{order:8}#netcard{order:9}#statcard{order:10}#laycard{order:11}#foot{order:12}
 @media (min-width:800px){
   main{max-width:1080px;padding:20px}
-  #app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"c1 c2" "c1 c3" "out out" "eq eq" "ft ft";column-gap:16px;align-items:start}
+  #app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"c1 c2" "c1 c3" "out out" "eq eq" "lay lay" "ft ft";column-gap:16px;align-items:start}
   .col{display:block}
-  #c1{grid-area:c1}#c2{grid-area:c2}#c3{grid-area:c3}#outcard{grid-area:out}#eqcard{grid-area:eq}#foot{grid-area:ft}
+  #c1{grid-area:c1}#c2{grid-area:c2}#c3{grid-area:c3}#outcard{grid-area:out}#eqcard{grid-area:eq}#laycard{grid-area:lay}#foot{grid-area:ft}
   #outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));column-gap:28px}
   #eqc{height:280px}
 }
 @media (min-width:1200px){
   main{max-width:1560px}
-  #app{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"c1 c2 c3" "out out out" "eq eq eq" "ft ft ft"}
+  #app{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"c1 c2 c3" "out out out" "eq eq eq" "lay lay lay" "ft ft ft"}
   #eqc{height:340px}
   #eqbands,#eqxo{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}
   .band.sel{margin:0 -10px;padding:8px 10px}
 }
+/* ---- Homescreen-Designer ---- */
+.ldes{display:grid;gap:14px;margin-top:12px}
+@media (min-width:900px){.ldes{grid-template-columns:minmax(0,3fr) minmax(280px,2fr)}}
+.lcvwrap canvas{width:100%;aspect-ratio:320/170;display:block;border-radius:8px;border:1px solid var(--line);background:#000;touch-action:none;cursor:crosshair;outline:none}
+.lcvwrap canvas:focus{border-color:var(--acc)}
+#lelist{margin-top:10px;display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto}
+.lrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:8px;background:#1c2024;cursor:pointer}
+.lrow.sel{outline:1px solid var(--acc)}
+.lrow .lt{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lrow small{color:var(--dim)}
+.lrow button{padding:2px 8px;border-radius:6px;flex:none}
+@media (max-width:480px){.lrow button{padding:2px 6px}.lrow{gap:4px}}
+.lpg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lf{display:flex;flex-direction:column;font-size:12px;color:var(--dim);gap:3px;min-width:0}
+.lf input,.lf select{padding:6px 8px;width:100%}
+.lf input[type=color]{padding:2px;height:34px}
+.lck{display:block;margin-top:8px;font-size:14px}
+.lph{margin-bottom:8px;color:var(--acc)}
+.lchips button{padding:4px 8px;font-size:12px}
+.limg{display:inline-flex;align-items:center;gap:6px;background:#1c2024;border:1px solid var(--line);border-radius:10px;padding:4px 6px}
+.limg img{max-width:64px;max-height:34px;background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0 0/8px 8px}
+.limg small{color:var(--dim);font-size:11px;line-height:1.2}
+.limg button{padding:2px 8px}
+code{color:var(--acc);font-size:12px}
 .np{margin-top:10px;min-height:44px}
 .np .sn{color:var(--acc);font-weight:600}
 .np .ti{font-size:14px;margin-top:2px;word-break:break-word}
@@ -208,6 +234,30 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="hint" style="margin-top:0">Punkte ziehen: waagerecht = Frequenz, senkrecht = Verstärkung. Änderungen wirken sofort; dauerhaft über <b>Preset speichern</b>.</div>
   <div id="eqbands"></div>
   <div class="eqsub" id="xowrap"><h2>Frequenzweiche</h2><div id="eqxo"></div></div>
+</details>
+
+<details class="card" id="laycard"><summary><h2>Homescreen-Designer</h2></summary>
+  <div class="hint" id="lnofat" style="display:none;color:var(--red)">Kein Dateisystem auf dem Bedienteil. Partitionsschema „16M Flash (3MB APP/9.9MB FATFS)“ wählen, dann lassen sich Layouts und Bilder speichern.</div>
+  <div class="eqtop"><select id="lslot"></select><input type="text" id="lname" maxlength="23" placeholder="Name" style="flex:1;min-width:120px">
+    <label><input type="checkbox" id="llive" checked> live am Gerät</label></div>
+  <div class="ldes">
+    <div class="lleft">
+      <div class="lcvwrap"><canvas id="lcv" tabindex="0"></canvas></div>
+      <div class="hint" style="margin-top:6px">Element anklicken und ziehen, Ecke unten rechts = Größe. Pfeiltasten verschieben um 1 px (mit Shift 5 px).</div>
+      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option></select>
+        <button id="ladd">+ Element</button><label class="src" style="display:flex;align-items:center;gap:6px">Hintergrund <input type="color" id="lbg"></label></div>
+      <div id="lelist"></div>
+    </div>
+    <div class="lright"><div id="lprops"><div class="hint">Kein Element gewählt.</div></div></div>
+  </div>
+  <div class="btns" style="flex-wrap:wrap"><button class="pri grow" id="lsave">Speichern &amp; aktivieren</button><button id="lact">Aktivieren</button><button id="ldel">Löschen</button></div>
+  <div class="btns" style="flex-wrap:wrap"><button id="lstd">Standard laden</button><button id="lexp">Export</button><button id="limp">Import</button><input type="file" id="limpf" accept=".txt,text/plain" style="display:none"></div>
+  <div class="msg" id="lmsg"></div>
+  <h2 style="margin-top:16px">Bilder</h2>
+  <div class="btns" style="flex-wrap:wrap;align-items:center"><input type="file" id="lfile" accept="image/*" style="flex:1;min-width:180px"><label class="src"><input type="checkbox" id="lfit" checked> auf Displaygröße verkleinern</label><button id="lup">Hochladen</button></div>
+  <div class="chips" id="limgs"></div>
+  <div class="hint">Bilder werden im Browser verkleinert und als PNG gespeichert (max. 400 KB). Durchsichtige Bereiche bleiben durchsichtig.</div>
+  <div class="hint">Platzhalter für Texte: <span id="lph"></span></div>
 </details>
 
 
@@ -325,6 +375,7 @@ function renderConfig(c){
   // Preset-Slots
   const ss=$('saveslot');if(document.activeElement!==ss){const cur=ss.value;ss.innerHTML=c.slots.map(x=>'<option value="'+x.n+'">P'+x.n+' '+(x.used?(x.name||'belegt'):'frei')+'</option>').join('');ss.value=cur||String(S?S.preset:1)}
   if(c.eqch)eqChannels(c);
+  if(c.layout)lSlots(c);
   // Display
   setRange('bright',c.display.bright);setSel('standby',c.display.standby);setRange('standbybright',c.display.standbyBright);setRange('nightlimit',c.display.nightLimit);
   // Netzwerk
@@ -466,6 +517,156 @@ window.addEventListener('resize',()=>{if(EQ)drawEq()});
     if(HAS_G(b.t))b.g=Math.round(Math.max(-24,Math.min(24,g.db(y)))*2)/2;
     refreshBands();drawEq();eqSend(eqDrag)});
   const up=()=>{eqDrag=null};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up)})();
+
+// ---- Homescreen-Designer ----
+const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild'};
+// Schriften wie am Gerät: [Name, Hoehe am Geraet, CSS-Groesse, fett, mono]
+const LF=[['Klein 6×8',8,8,0,1],['Normal 16',16,13,0,0],['Groß 26',26,21,0,0],['7-Segment 48 (Ziffern)',48,44,1,1],['Sans 9',22,13,0,0],['Sans 12',29,17,0,0],['Sans 18',42,25,0,0],['Sans 24',56,33,0,0],['Sans fett 9',22,13,1,0],['Sans fett 12',29,17,1,0],['Sans fett 18',42,25,1,0],['Sans fett 24',56,33,1,0]];
+const LD=[[0,'oben links'],[1,'oben Mitte'],[2,'oben rechts'],[4,'Mitte links'],[5,'Mitte'],[6,'Mitte rechts'],[8,'unten links'],[9,'unten Mitte'],[10,'unten rechts']];
+const LPH=['time','timesec','date','weekday','clock','vol','pnum','pname','source','input','station','title','rstate','badges','cpu','mode','temp','ip','rssi','fw','buf'];
+let LY=null,lSel=-1,lDrag=null,lImgs=[],lImgCache={},lSlot=0,lBoxes=[];
+const SC=3; // interne Aufloesung der Vorschau
+function c565(c){const r=(c>>11)&31,g=(c>>5)&63,b=c&31;return'#'+[(r<<3)|(r>>2),(g<<2)|(g>>4),(b<<3)|(b>>2)].map(v=>v.toString(16).padStart(2,'0')).join('')}
+function h565(h){const r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),b=parseInt(h.slice(5,7),16);return((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3)}
+function lParse(t){const L={name:'Layout',bg:0,el:[]};t.split('\n').forEach(l=>{l=l.replace(/\r$/,'');if(l.startsWith('N|'))L.name=l.slice(2);else if(l.startsWith('G|'))L.bg=parseInt(l.slice(2),16)||0;
+  else if(l.startsWith('E|')){const f=l.slice(2).split('|');if(f.length<13)return;const n=f.slice(0,10).map(Number);
+    L.el.push({type:n[0],x:n[1],y:n[2],w:n[3],h:n[4],font:n[5],size:n[6],datum:n[7],cond:n[8],flags:n[9],c1:parseInt(f[10],16),c2:parseInt(f[11],16),text:f.slice(12).join('|')})}});return L}
+function lSer(L){const hx=v=>(v&0xFFFF).toString(16).toUpperCase().padStart(4,'0'),cl=s=>String(s).replace(/[|\n\r]/g,' ');
+  return 'N|'+cl(L.name).slice(0,23)+'\nG|'+hx(L.bg)+'\n'+L.el.map(e=>['E',e.type,e.x,e.y,e.w,e.h,e.font,e.size,e.datum,e.cond,e.flags,hx(e.c1),hx(e.c2),cl(e.text).slice(0,47)].join('|')).join('\n')+'\n'}
+function lExpand(t){const r=S&&S.radio||{},d=new Date(),p2=n=>String(n).padStart(2,'0');
+  const V={pnum:S?S.preset:1,pname:S?S.presetName:'',station:r.on?r.name:'',title:r.on?r.title:'',rstate:r.on?r.state:'aus',input:S?S.source:'',
+    source:r.on?(r.err?'Radio  '+r.err:r.state==='spielt'?'Radio  '+r.name:'Radio  '+r.state):(S?S.source:''),
+    time:p2(d.getHours())+':'+p2(d.getMinutes()),timesec:p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds()),date:p2(d.getDate())+'.'+p2(d.getMonth()+1)+'.'+d.getFullYear(),
+    weekday:['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'][d.getDay()],
+    vol:S?(S.mute?'MUTE':(+S.vol).toFixed(1)):'',cpu:S?S.cpu:0,mode:'Master',fw:S?S.fw:'',buf:r.buf||0,
+    temp:C&&C.status&&C.status.temp?C.status.temp.toFixed(1):'',ip:C&&C.net?C.net.ip:'',rssi:C&&C.net?C.net.rssi:'',
+    badges:S?(S.ap?'WLAN-Setup':S.night&&S.sleep?"Nacht  Sleep "+S.sleep+"'":S.night?'Nacht':S.sleep?'Sleep '+S.sleep+' min':''):''};
+  V.clock=V.time;return t.replace(/\{(\w{1,12})\}/g,(m,k)=>k in V?String(V[k]):m)}
+function lGrad(k,x,w){const g=k.createLinearGradient(x,0,x+w,0);[[0,'#1e5ac8'],[.55,'#00beff'],[.8,'#32d7aa'],[.93,'#ebc83c'],[1,'#fa7832']].forEach(s=>g.addColorStop(s[0],s[1]));return g}
+function lFont(k,id,size){const f=LF[id]||LF[1];k.font=(f[3]?'700 ':'')+(f[2]*Math.max(1,size))+'px '+(f[4]?'ui-monospace,Menlo,Consolas,monospace':'system-ui,Arial,sans-serif');return f[1]*Math.max(1,size)}
+function lBox(e,w,fh){const hx=e.datum&3,vy=e.datum>>2;return{x:e.x-(hx==1?w/2:hx==2?w:0),y:e.y-(vy==1?fh/2:vy==2?fh:0),w:w,h:fh}}
+function lVisible(e){const on=S&&S.radio&&S.radio.on;return e.cond==1?on:e.cond==2?!on:true}
+function lDraw(){
+  const c=$('lcv');if(!c||!LY)return;if(c.width!==320*SC){c.width=320*SC;c.height=170*SC}
+  const k=c.getContext('2d');k.setTransform(SC,0,0,SC,0,0);k.fillStyle=c565(LY.bg);k.fillRect(0,0,320,170);k.textBaseline='middle';lBoxes=[];
+  LY.el.forEach((e,i)=>{let b=null;const vis=lVisible(e);k.globalAlpha=vis?1:.25;
+    if(e.type==1){let t=lExpand(e.text);if(!t){t=e.text;k.globalAlpha=.35}const fh=lFont(k,e.font,e.size);let col=c565(e.c1);
+      if((e.flags&4)&&S&&S.radio&&S.radio.on)col=S.radio.err?'#ffa500':'#00bfff';
+      const tw=k.measureText(t).width,mq=(e.flags&1)&&e.w>0&&tw>e.w;b=lBox(e,mq?e.w:tw,fh);
+      if(e.flags&2){k.fillStyle=c565(e.c2);k.fillRect(b.x-3,b.y-2,b.w+6,b.h+4)}
+      k.save();if(mq){k.beginPath();k.rect(b.x,b.y,b.w,b.h+2);k.clip()}k.fillStyle=col;k.fillText(t,b.x,b.y+fh/2);k.restore();if(mq)b.w=e.w}
+    else if(e.type==2){const mute=S&&S.mute;let t=mute?'MUTE':(S?(+S.vol).toFixed(1):'-23.5');const fh=mute?lFont(k,2,2*Math.max(1,e.size)):lFont(k,e.font,e.size);
+      const tw=k.measureText(t).width;b=lBox(e,tw,fh);k.fillStyle=c565(mute?e.c2:e.c1);k.fillText(t,b.x,b.y+fh/2);
+      if(!mute&&(e.flags&1)){lFont(k,1,1);k.fillStyle='#d3d3d3';k.fillText('dB',b.x+tw+4,b.y+fh-7);b.w+=28}}
+    else if(e.type==3){const w=Math.max(10,e.w),h=Math.max(8,e.h),m=(S&&S.meters)||[{db:-12},{db:-14}];const n=m.length,bw=Math.max(3,Math.min(12,Math.floor((w-2*(n-1)-4)/n)));
+      let x=e.x+w-(bw*n+2*(n-1)+(n>2?4:0));m.forEach((mm,j)=>{if(j==2)x+=4;k.fillStyle='#181c20';k.fillRect(x,e.y,bw,h);const f=Math.max(0,Math.min(1,(mm.db+48)/48));
+        const g=k.createLinearGradient(0,e.y+h,0,e.y);g.addColorStop(0,'#00fc40');g.addColorStop(.74,'#00fc40');g.addColorStop(.75,'#ffd400');g.addColorStop(.93,'#ffd400');g.addColorStop(.94,'#ff1410');
+        k.fillStyle=g;k.fillRect(x,e.y+h-f*h,bw,f*h);if(e.flags&1){lFont(k,0,1);k.fillStyle=j<2?'#d3d3d3':c565(e.c1);k.textAlign='center';k.fillText(mm.l||'',x+bw/2,e.y+h+7);k.textAlign='left'}x+=bw+2});
+      b={x:e.x,y:e.y,w:w,h:h+((e.flags&1)?11:0)}}
+    else if(e.type==4){const w=e.w,h=e.h,f=S?Math.max(0,Math.min(1,(Math.max(-60,S.vol)+60)/60)):.6;const r=Math.min(4,h/2);
+      k.strokeStyle=c565(e.c2);k.lineWidth=1;k.beginPath();k.roundRect(e.x+.5,e.y+.5,w-1,h-1,r);k.stroke();
+      k.fillStyle=S&&S.mute?'#424242':(e.flags&1)?lGrad(k,e.x,w):c565(e.c1);k.beginPath();k.roundRect(e.x,e.y,w*f,h,r);k.fill();b={x:e.x,y:e.y,w:w,h:h}}
+    else if(e.type==5){const r=Math.max(1,e.size),st=r*3,p=S?S.preset-1:1,used=S?S.presets.map(q=>q.n-1):[0,1,2];
+      for(let j=0;j<10;j++){const x=e.x+j*st;k.beginPath();if(j===p){k.arc(x,e.y,r,0,7);k.fillStyle=c565(e.c1);k.fill()}else{k.arc(x,e.y,used.includes(j)?r:Math.max(1,r/2),0,7);k.strokeStyle=used.includes(j)?c565(e.c2):'#424242';k.lineWidth=1;k.stroke()}}
+      b={x:e.x-r,y:e.y-r,w:9*st+2*r,h:2*r}}
+    else if(e.type==6){const s=Math.max(4,e.size),on=S&&S.radio&&S.radio.on;k.fillStyle=on?(S.radio.err?'#ffa500':c565(e.c1)):c565(e.c2);
+      if(on){k.beginPath();k.moveTo(e.x,e.y-s/2);k.lineTo(e.x,e.y+s/2);k.lineTo(e.x+s*.9,e.y);k.fill()}else{const q=s*.8;k.fillRect(e.x+1,e.y-q/2,q,q)}b={x:e.x,y:e.y-s/2,w:s,h:s}}
+    else if(e.type==7){k.beginPath();k.roundRect(e.x+((e.flags&1)?0:.5),e.y+((e.flags&1)?0:.5),Math.max(1,e.w),Math.max(1,e.h),e.size);if(e.flags&1){k.fillStyle=c565(e.c1);k.fill()}else{k.strokeStyle=c565(e.c1);k.lineWidth=1;k.stroke()}
+      b={x:e.x,y:e.y,w:Math.max(1,e.w),h:Math.max(1,e.h)}}
+    else if(e.type==8){k.strokeStyle=c565(e.c1);k.lineWidth=Math.max(1,e.size);k.beginPath();k.moveTo(e.x,e.y);k.lineTo(e.x+e.w,e.y+e.h);k.stroke();
+      b={x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h)-3,w:Math.abs(e.w)||2,h:Math.abs(e.h)+6}}
+    else if(e.type==9){const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth){if(w<=0||h<=0){w=im.naturalWidth;h=im.naturalHeight}k.drawImage(im,e.x,e.y,w,h)}
+      else{w=w>0?w:60;h=h>0?h:40;k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,w,h);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.text||'Bild wählen',e.x+3,e.y+8)}b={x:e.x,y:e.y,w:w,h:h}}
+    k.globalAlpha=1;lBoxes[i]=b});
+  const sb=lBoxes[lSel];if(sb){k.strokeStyle='#00bfff';k.lineWidth=1/SC*2;k.setLineDash([4/SC*2,3/SC*2]);k.strokeRect(sb.x-1,sb.y-1,sb.w+2,sb.h+2);k.setLineDash([]);
+    if(lResizable(LY.el[lSel])){k.fillStyle='#00bfff';k.fillRect(sb.x+sb.w-2,sb.y+sb.h-2,5,5)}}}
+function lResizable(e){return e&&[1,3,4,7,8,9].includes(e.type)}
+function lImg(n){if(!n)return null;if(!lImgCache[n]){const im=new Image();im.onload=()=>lDraw();im.src='/api/img?n='+encodeURIComponent(n);lImgCache[n]=im}return lImgCache[n]}
+// ---- Liste und Eigenschaften ----
+function lList(){const el=$('lelist');el.innerHTML='';LY.el.forEach((e,i)=>{const r=document.createElement('div');r.className='lrow'+(i===lSel?' sel':'');
+  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1?e.text:e.type==9?e.text:'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
+  r.onclick=ev=>{const a=ev.target.dataset.a;if(a==='up'&&i>0){[LY.el[i-1],LY.el[i]]=[LY.el[i],LY.el[i-1]];lSel=i-1}else if(a==='dn'&&i<LY.el.length-1){[LY.el[i+1],LY.el[i]]=[LY.el[i],LY.el[i+1]];lSel=i+1}
+    else if(a==='cp'){const c=Object.assign({},e,{x:e.x+6,y:e.y+6});LY.el.splice(i+1,0,c);lSel=i+1}else if(a==='rm'){LY.el.splice(i,1);lSel=-1}else lSel=i;lChanged(true)};el.appendChild(r)})}
+function lField(lbl,html){return'<label class="lf"><span>'+lbl+'</span>'+html+'</label>'}
+function lNum(k,lbl,mn,mx){const e=LY.el[lSel];return lField(lbl,'<input type="number" data-p="'+k+'" min="'+mn+'" max="'+mx+'" value="'+e[k]+'">')}
+function lSelF(k,lbl,opts){const e=LY.el[lSel];return lField(lbl,'<select data-p="'+k+'">'+opts.map(o=>'<option value="'+o[0]+'"'+(+e[k]===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>')}
+function lCol(k,lbl){const e=LY.el[lSel];return lField(lbl,'<input type="color" data-p="'+k+'" value="'+c565(e[k])+'">')}
+function lFlag(bit,lbl){const e=LY.el[lSel];return'<label class="lck"><input type="checkbox" data-f="'+bit+'"'+((e.flags&bit)?' checked':'')+'> '+lbl+'</label>'}
+function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<div class="hint">Kein Element gewählt. Auf ein Element in der Vorschau klicken oder unten eins hinzufügen.</div>';return}
+  const fonts=LF.map((f,i)=>[i,f[0]]),conds=[[0,'immer'],[1,'nur wenn Radio an'],[2,'nur wenn Radio aus']];
+  let h='<div class="lph"><b>'+LT[e.type]+'</b></div><div class="lpg">'+lNum('x','X',-400,720)+lNum('y','Y',-400,570);
+  if(e.type==1)h+=lSelF('font','Schrift',fonts)+lNum('size','Größe ×',1,4)+lSelF('datum','Ausrichtung',LD)+lCol('c1','Farbe')+lNum('w','Breite (Lauftext)',0,640)+lCol('c2','Hintergrund');
+  if(e.type==2)h+=lSelF('font','Schrift',fonts)+lNum('size','Größe ×',1,4)+lSelF('datum','Ausrichtung',LD)+lCol('c1','Farbe')+lCol('c2','Farbe MUTE');
+  if(e.type==3)h+=lNum('w','Breite',10,320)+lNum('h','Höhe',8,170)+lCol('c1','Beschriftung');
+  if(e.type==4)h+=lNum('w','Breite',4,320)+lNum('h','Höhe',2,60)+lCol('c1','Farbe')+lCol('c2','Rahmen');
+  if(e.type==5)h+=lNum('size','Radius',1,12)+lCol('c1','aktiv')+lCol('c2','belegt');
+  if(e.type==6)h+=lNum('size','Größe',4,60)+lCol('c1','Farbe an')+lCol('c2','Farbe aus');
+  if(e.type==7)h+=lNum('w','Breite',1,320)+lNum('h','Höhe',1,170)+lNum('size','Eckenradius',0,60)+lCol('c1','Farbe');
+  if(e.type==8)h+=lNum('w','Länge X',-320,320)+lNum('h','Länge Y',-170,170)+lNum('size','Stärke',1,12)+lCol('c1','Farbe');
+  if(e.type==9)h+=lField('Bild','<select data-p="text">'+['<option value="">– wählen –</option>'].concat(lImgs.map(m=>'<option'+(m.n===e.text?' selected':'')+'>'+esc(m.n)+'</option>')).join('')+'</select>')+lNum('w','Breite (0 = Original)',0,320)+lNum('h','Höhe (0 = Original)',0,240);
+  h+=lSelF('cond','Anzeigen',conds)+'</div>';
+  if(e.type==1)h+=lField('Text','<input type="text" data-p="text" maxlength="47" value="'+esc(e.text)+'" style="width:100%">')+'<div class="chips lchips">'+LPH.map(x=>'<button data-ph="'+x+'">{'+x+'}</button>').join('')+'</div>'+lFlag(1,'Lauftext, wenn breiter als „Breite“')+lFlag(2,'Hintergrund zeichnen')+lFlag(4,'Farbe folgt Radio (cyan / orange bei Fehler)');
+  if(e.type==2)h+=lFlag(1,'„dB“ anzeigen');
+  if(e.type==3)h+=lFlag(1,'Beschriftung');
+  if(e.type==4)h+=lFlag(1,'Farbverlauf (sonst Farbe)')+lFlag(2,'Nacht-Limit markieren');
+  if(e.type==7)h+=lFlag(1,'gefüllt');
+  p.innerHTML=h;
+  p.querySelectorAll('[data-p]').forEach(inp=>{const k=inp.dataset.p;inp.oninput=inp.onchange=()=>{let v=inp.value;
+    if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}lChanged(k==='text')}});
+  p.querySelectorAll('[data-f]').forEach(cb=>cb.onchange=()=>{const b=+cb.dataset.f;e.flags=cb.checked?(e.flags|b):(e.flags&~b);lChanged()});
+  p.querySelectorAll('[data-ph]').forEach(b=>b.onclick=()=>{const t=p.querySelector('[data-p="text"]');e.text=(e.text+'{'+b.dataset.ph+'}').slice(0,47);t.value=e.text;lChanged(true)})}
+function lSyncProps(){const e=LY.el[lSel];if(!e)return;$('lprops').querySelectorAll('[data-p]').forEach(inp=>{if(inp.type==='number'&&document.activeElement!==inp)inp.value=e[inp.dataset.p]})}
+let lLiveT=0,lLiveH=0;
+function lChanged(full){if(full){lList();lProps()}else lSyncProps();lDraw();if($('llive').checked)lLive()}
+function lLive(){const go=()=>{lLiveT=Date.now();fetch('/api/layout/preview',{method:'POST',body:new URLSearchParams({l:lSer(LY)})}).catch(()=>{})};
+  clearTimeout(lLiveH);if(Date.now()-lLiveT>200)go();else lLiveH=setTimeout(go,210)}
+function lEndLive(){try{navigator.sendBeacon('/api/layout/preview',new URLSearchParams({end:'1'}))}catch(e){}}
+function lMsg(t,err){$('lmsg').style.color=err?'var(--red)':'';$('lmsg').textContent=t}
+function lLoad(slot){lSlot=slot;fetch('/api/layout?slot='+slot).then(r=>r.text()).then(t=>{LY=lParse(t);lSel=-1;$('lname').value=LY.name;$('lbg').value=c565(LY.bg);lChanged(true);lMsg(slot?'':'Standardlayout geladen – zum Speichern einen Speicherplatz 1–4 wählen.')}).catch(()=>lMsg('Laden fehlgeschlagen',1))}
+function lSlots(c){const L=c.layout;if(!L)return;$('lnofat').style.display=L.fat?'none':'block';const s=$('lslot'),k=JSON.stringify(L.slots)+L.active;if(s.dataset.k===k)return;s.dataset.k=k;
+  const cur=s.value;s.innerHTML=L.slots.map(x=>'<option value="'+x.n+'">'+(x.n?x.n+': ':'')+esc(x.name)+(x.n===L.active?'  (aktiv)':'')+'</option>').join('');s.value=cur!==''?cur:String(L.active);
+  if(!LY&&$('laycard').open)lLoad(+s.value)}
+function lImgList(){return fetch('/api/imgs').then(r=>r.json()).then(j=>{lImgs=j.imgs||[];const el=$('limgs');el.innerHTML=lImgs.length?'':'<div class="hint" style="margin:0">Noch keine Bilder.</div>';
+  lImgs.forEach(m=>{const b=document.createElement('span');b.className='limg';b.innerHTML='<img src="/api/img?n='+encodeURIComponent(m.n)+'"><small>'+esc(m.n)+'<br>'+m.w+'×'+m.h+'</small><button data-a="use" title="als Element einfügen">+</button><button data-a="rm" title="löschen">✕</button>';
+    b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n});lSel=LY.el.length-1;lChanged(true)}
+      else if(a==='rm'&&confirm('Bild '+m.n+' löschen?'))fetch('/api/imgdel',{method:'POST',body:new URLSearchParams({n:m.n})}).then(()=>{delete lImgCache[m.n];lImgList()})};el.appendChild(b)});if(lSel>=0)lProps()}).catch(()=>{})}
+const LNEW={1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
+  5:{size:4,c1:0x05FF,c2:0xD69A},6:{size:10,c1:0x05FF,c2:0x4208},7:{w:120,h:50,size:6,c1:0x18E3,flags:1},8:{w:300,h:0,size:1,c1:0x4208},9:{w:0,h:0,text:''}};
+$('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:''},LNEW[t]));lSel=LY.el.length-1;lChanged(true)};
+$('lbg').oninput=()=>{if(!LY)return;LY.bg=h565($('lbg').value);lChanged()};
+$('lname').oninput=()=>{if(LY)LY.name=$('lname').value};
+$('lslot').onchange=()=>lLoad(+$('lslot').value);
+$('llive').onchange=()=>{if($('llive').checked)lLive();else lEndLive()};
+$('lsave').onclick=()=>{if(!LY)return;let slot=lSlot;if(!slot){const fr=C&&C.layout?C.layout.slots.find(x=>x.n&&!x.used):null;const a=prompt('In welchem Speicherplatz speichern (1–4)?',fr?fr.n:1);slot=parseInt(a);if(!(slot>=1&&slot<=4))return}
+  LY.name=$('lname').value||('Layout '+slot);if(!lSlot&&LY.name==='Standard'){LY.name='Layout '+slot;$('lname').value=LY.name}fetch('/api/layout/save',{method:'POST',body:new URLSearchParams({slot:slot,l:lSer(LY)})}).then(r=>r.text().then(t=>({ok:r.ok,t}))).then(x=>{lMsg(x.ok?'In Speicherplatz '+slot+' '+x.t+'.':x.t,!x.ok);if(x.ok){lSlot=slot;$('lslot').dataset.k='';loadConfig().then(()=>{$('lslot').value=String(slot)})}})};
+$('lact').onclick=()=>cmd('layout='+lSlot).then(()=>{lMsg('Aktiviert.');$('lslot').dataset.k='';loadConfig()});
+$('ldel').onclick=()=>{if(!lSlot){lMsg('Das Standardlayout kann nicht gelöscht werden.',1);return}if(!confirm('Layout '+lSlot+' löschen?'))return;
+  fetch('/api/layout/delete',{method:'POST',body:new URLSearchParams({slot:lSlot})}).then(()=>{$('lslot').dataset.k='';loadConfig().then(()=>lLoad(lSlot))})};
+$('lstd').onclick=()=>{fetch('/api/layout?slot=0').then(r=>r.text()).then(t=>{const nm=LY?LY.name:'Layout';LY=lParse(t);LY.name=nm;lSel=-1;lChanged(true);lMsg('Standardelemente übernommen (noch nicht gespeichert).')})};
+$('lexp').onclick=()=>{if(!LY)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lSer(LY)],{type:'text/plain'}));a.download=(LY.name||'layout').replace(/[^\w-]+/g,'_')+'.txt';a.click()};
+$('limp').onclick=()=>$('limpf').click();
+$('limpf').onchange=()=>{const f=$('limpf').files[0];if(!f)return;f.text().then(t=>{LY=lParse(t);lSel=-1;$('lname').value=LY.name;$('lbg').value=c565(LY.bg);lChanged(true);lMsg('Importiert (noch nicht gespeichert).')});$('limpf').value=''};
+$('lup').onclick=()=>{const f=$('lfile').files[0];if(!f){lMsg('Bitte zuerst ein Bild auswählen.',1);return}
+  createImageBitmap(f).then(bm=>{let w=bm.width,h=bm.height;if($('lfit').checked){const s=Math.min(1,320/w,170/h);w=Math.round(w*s);h=Math.round(h*s)}else{w=Math.min(w,320);h=Math.min(h,240)}
+    const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(bm,0,0,w,h);
+    cv.toBlob(b=>{const n=f.name.replace(/\.[^.]+$/,'').replace(/[^\w-]+/g,'_').slice(0,28)+'.png';const fd=new FormData();fd.append('file',b,n);lMsg('Lade hoch …');
+      fetch('/api/img',{method:'POST',body:fd}).then(r=>r.text().then(t=>({ok:r.ok,t}))).then(x=>{lMsg(x.ok?n+' hochgeladen ('+w+'×'+h+').':x.t,!x.ok);delete lImgCache[n];lImgList();$('lfile').value=''})},'image/png')}).catch(()=>lMsg('Bild konnte nicht gelesen werden.',1))};
+$('lph').innerHTML=LPH.map(x=>'<code>{'+x+'}</code>').join(' ');
+$('laycard').addEventListener('toggle',()=>{if($('laycard').open){if(!LY)lLoad(+($('lslot').value||0));lImgList()}else lEndLive()});
+window.addEventListener('pagehide',lEndLive);
+(function(){const c=$('lcv');const pos=ev=>{const r=c.getBoundingClientRect();return[(ev.clientX-r.left)*320/r.width,(ev.clientY-r.top)*170/r.height]};
+  c.addEventListener('pointerdown',ev=>{if(!LY)return;const[x,y]=pos(ev);let hit=-1,rs=false;const sb=lBoxes[lSel];
+    if(sb&&lResizable(LY.el[lSel])&&Math.abs(x-(sb.x+sb.w))<6&&Math.abs(y-(sb.y+sb.h))<6){hit=lSel;rs=true}
+    else for(let i=LY.el.length-1;i>=0;i--){const b=lBoxes[i];if(b&&x>=b.x-2&&x<=b.x+b.w+2&&y>=b.y-2&&y<=b.y+b.h+2){hit=i;break}}
+    if(hit!==lSel){lSel=hit;lList();lProps()}if(hit<0){lDraw();return}const e=LY.el[hit];
+    lDrag={i:hit,rs:rs,x0:x,y0:y,ex:e.x,ey:e.y,ew:e.w>0||e.type==8?e.w:(lBoxes[hit]?Math.round(lBoxes[hit].w):0),eh:e.h>0||e.type==8?e.h:(lBoxes[hit]?Math.round(lBoxes[hit].h):0)};c.setPointerCapture(ev.pointerId);c.focus();ev.preventDefault();lDraw()});
+  c.addEventListener('pointermove',ev=>{if(!lDrag)return;const[x,y]=pos(ev),e=LY.el[lDrag.i],dx=Math.round(x-lDrag.x0),dy=Math.round(y-lDrag.y0);
+    if(lDrag.rs){e.w=lDrag.ew+dx;if(e.type!==8)e.w=Math.max(e.type==1?0:2,e.w);if(e.type!==1){e.h=lDrag.eh+dy;if(e.type!==8)e.h=Math.max(2,e.h)}}else{e.x=lDrag.ex+dx;e.y=lDrag.ey+dy}lChanged()});
+  const up=()=>{lDrag=null};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
+  c.addEventListener('keydown',ev=>{const e=LY&&LY.el[lSel];if(!e)return;const s=ev.shiftKey?5:1,m={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,-s],ArrowDown:[0,s]}[ev.key];
+    if(m){e.x+=m[0];e.y+=m[1];lChanged();ev.preventDefault()}else if(ev.key==='Delete'){LY.el.splice(lSel,1);lSel=-1;lChanged(true)}})})();
+setInterval(()=>{if(LY&&$('laycard').open&&!lDrag)lDraw()},500);
+setInterval(()=>{if(LY&&$('laycard').open&&$('llive').checked)lLive()},25000);  // Vorschau am Geraet wach halten
 
 // ---- WLAN ----
 $('scanbtn').onclick=()=>{$('nets').innerHTML='<div class="hint">Suche Netzwerke …</div>';scan()};
