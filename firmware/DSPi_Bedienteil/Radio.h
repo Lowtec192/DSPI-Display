@@ -97,6 +97,7 @@ class Player {
     loadStations();
     autoInput = prefs->getBool("rAuto", true);
     gainDb = prefs->getFloat("rGain", -2.0f);
+    if (!isfinite(gainDb) || gainDb > 0 || gainDb < -12) gainDb = -2.0f;   // kaputten Wert reparieren
     gain.setDb(gainDb);
     cur = constrain(prefs->getUChar("rCur", 0), 0, max(0, numStations - 1));
     ring.init(RING_SIZE);
@@ -124,6 +125,7 @@ class Player {
   void setAutoInput(bool on) { autoInput = on; prefs->putBool("rAuto", on); }
   // Radio-Pegel in dB (-12 .. 0), wirkt sofort und nur auf das Radio
   void setGainDb(float db) {
+    if (!isfinite(db)) return;
     db = constrain(roundf(db * 2) / 2, -12.0f, 0.0f);
     gainDb = db; gain.setDb(db);
     if (prefs->getFloat("rGain", -2.0f) != db) prefs->putFloat("rGain", db);

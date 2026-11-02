@@ -384,6 +384,7 @@ void pollState() {
 bool sendVolume(float db) { return dspiLink.setFloat(REQ_SET_VOL, db) == dspi::ST_OK; }
 
 void setVolumeAbs(float db) {
+  if (!isfinite(db)) return;
   db = constrain(db, VOL_MIN, maxVolume());
   if (sendVolume(db)) { st.volume = db; volTarget = NAN; volSent = NAN; dirty = true; }
 }
@@ -1130,7 +1131,36 @@ static const char* const CMD_KEYS[] = {
   "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
   "radio", "station", "radiostep", "radioauto", "radiogain"};
 
+// Eingaben pruefen, bevor sie an die DSPi gehen. ioBroker schickt z. B. "NaN" fuer
+// leere Zahlen-Objekte; atof("NaN") waere NaN und wuerde die Lautstaerke zerschiessen.
+bool isNum(const char* v) {
+  char* e; float f = strtof(v, &e);
+  while (*e == ' ') e++;
+  return e != v && *e == 0 && isfinite(f);
+}
+bool isBoolVal(const char* v) {
+  static const char* const ok[] = {"0", "1", "true", "false", "on", "off", "toggle"};
+  for (const char* o : ok) if (!strcasecmp(v, o)) return true;
+  return false;
+}
+bool validCommand(const char* key, const char* val) {
+  static const char* const boolKeys[] = {"mute", "night", "loudness", "leveller", "crossfeed", "bypass", "tone", "radio", "radioauto"};
+  static const char* const outKeys[]  = {"outmute", "outgain", "outdelay"};
+  for (const char* k : boolKeys) if (!strcmp(key, k)) return isBoolVal(val);
+  for (const char* k : outKeys) if (!strcmp(key, k)) {
+    const char* c = strchr(val, ':');
+    if (!c) return false;
+    char n[8]; size_t l = min((size_t)(c - val), sizeof n - 1); memcpy(n, val, l); n[l] = 0;
+    return isNum(n) && (!strcmp(key, "outmute") ? isBoolVal(c + 1) : isNum(c + 1));
+  }
+  return isNum(val);   // alle anderen Befehle erwarten eine Zahl
+}
+
 bool handleCommand(const char* key, const char* val) {
+  if (!validCommand(key, val)) {
+    Serial.printf("Befehl verworfen: %s = \"%s\" (ungueltiger Wert)\n", key, val);
+    return false;
+  }
   // ---- Radio (geht auch ohne DSPi) ----
   if (!strcmp(key, "radio"))          { if (parseBool(val, radioP.on())) radioP.play(); else radioP.stop(); dirty = true; return true; }
   if (!strcmp(key, "station"))        { int i = atoi(val) - 1; if (i < 0 || i >= radioP.count()) return false; radioP.play(i); dirty = true; return true; }
@@ -1549,7 +1579,7 @@ void onMqtt(char* topic, uint8_t* payload, unsigned int len) {
   size_t pl = strlen(prefix);
   if (strncmp(topic, prefix, pl)) return;
   // Leere Werte (unsere eigene Ankuendigung, ioBroker-Leerobjekte) schalten nichts
-  if (!val[0] || !strcasecmp(val, "null") || !strcasecmp(val, "undefined")) return;
+  if (!val[0] || !strcasecmp(val, "null") || !strcasecmp(val, "undefined") || !strcasecmp(val, "nan")) return;
   // Direkt nach dem Verbinden schickt der Broker gespeicherte (retained) Werte bzw. das
   // Echo der Ankuendigung. Die sind keine Bedienung -> verwerfen.
   if ((int32_t)(millis() - mqttIgnoreUntil) < 0) {
