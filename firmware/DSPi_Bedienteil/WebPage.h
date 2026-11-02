@@ -130,6 +130,8 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="chips" id="stations"></div>
   <div class="btns"><button id="rprev">&#x23EE;</button><button class="grow" id="rplay">Abspielen</button><button id="rnext">&#x23ED;</button></div>
   <details style="margin-top:12px"><summary><span class="src">Einstellungen &amp; Senderliste</span></summary>
+    <div class="rng"><div class="hd"><span>Radio-Pegel</span><span class="v" id="v-radiogain"></span></div>
+      <input type="range" data-k="radiogain" min="-12" max="0" step="0.5" data-u="dB"></div>
     <div class="row"><label>DSPi-Eingang automatisch auf S/PDIF</label><button class="sw" id="rauto"></button></div>
     <textarea id="rlist" spellcheck="false" placeholder="Mein Sender | http://example.com/stream.mp3"></textarea>
     <div class="hint">Eine Zeile pro Sender: <b>Name | URL</b>. MP3- und AAC-Streams, http oder https. Zeilen mit # werden ignoriert. Höchstens 16 Sender.</div>
@@ -267,7 +269,7 @@ function renderConfig(c){
   if(c.loudint!==undefined){setRange('loudint',c.loudint);setRange('preamp',c.preamp);setSel('input',c.input);
     setSw(document.querySelector('.sw[data-k="crossfeed"]'),c.crossfeed);setSw(document.querySelector('.sw[data-k="bypass"]'),c.bypass)}
   // Radio
-  if(c.radio){setSw($('rauto'),c.radio.auto);const ch=$('stations'),k=c.radio.stations.join('|');
+  if(c.radio){setSw($('rauto'),c.radio.auto);setRange('radiogain',c.radio.gain);const ch=$('stations'),k=c.radio.stations.join('|');
     if(ch.dataset.k!==k){ch.dataset.k=k;ch.innerHTML='';c.radio.stations.forEach((n,i)=>{const e=document.createElement('button');e.textContent=n;e.dataset.st=i+1;e.onclick=()=>cmd('station='+(i+1));ch.appendChild(e)});
       if(!c.radio.stations.length)ch.innerHTML='<div class="hint" style="margin:0">Noch keine Sender – unten unter „Senderliste“ eintragen.</div>'}
     if(S&&S.radio)renderRadio(S.radio)}

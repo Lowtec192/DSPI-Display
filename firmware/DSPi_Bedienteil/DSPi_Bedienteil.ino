@@ -770,6 +770,7 @@ void fmtInfo(const Item& it, char* o, size_t n) {
 void applyRadioOnOff(Item& it)   { if (it.val) radioP.play(); else radioP.stop(); }
 void applyRadioStation(Item& it) { radioP.play((int)it.val); }
 void applyRadioAuto(Item& it)    { radioP.setAutoInput(it.val); }
+void applyRadioGain(Item& it)    { radioP.setGainDb(it.val); }
 void fmtRadioStatus(const Item& it, char* o, size_t n) {
   if (radioP.state() == radio::ERROR) { char e[48]; radioP.error(e, sizeof e); snprintf(o, n, "%s", e); }
   else if (radioP.state() == radio::PLAYING) snprintf(o, n, "%s  Puffer %d %%", radioP.codec(), radioP.bufferPct());
@@ -891,6 +892,7 @@ void buildPage() {
         s.labels = radioP.nameList(); s.alwaysApply = true;
       }
       Item& stt = addItem("Status", K_INFO); stt.fmt = fmtRadioStatus;
+      Item& rg = localItem("Pegel", K_FLOAT, radioP.gainDbValue(), -12, 0, 0.5f, applyRadioGain); rg.unit = "dB";
       localItem("Eingang automatisch", K_TOGGLE, radioP.autoIn(), 0, 1, 1, applyRadioAuto);
       addItem("Zurueck", K_BACK);
       break;
@@ -1124,6 +1126,7 @@ bool handleCommand(const char* key, const char* val) {
   if (!strcmp(key, "station"))        { int i = atoi(val) - 1; if (i < 0 || i >= radioP.count()) return false; radioP.play(i); dirty = true; return true; }
   if (!strcmp(key, "radiostep"))      { radioP.step(atoi(val) < 0 ? -1 : 1); dirty = true; return true; }
   if (!strcmp(key, "radioauto"))      { radioP.setAutoInput(parseBool(val, radioP.autoIn())); return true; }
+  if (!strcmp(key, "radiogain"))      { radioP.setGainDb(atof(val)); return true; }
   if (!st.online) return false;
   uint8_t o; const char* rest;
   // ---- Bedienung ----
@@ -1273,6 +1276,7 @@ void sendConfig() {
   }
   j.add("\"radio\":{");
   j.boolean("auto", radioP.autoIn());
+  j.add("\"gain\":%.1f,", radioP.gainDbValue());
   j.add("\"stations\":[");
   for (int i = 0; i < radioP.count(); i++) {
     char esc[64]; jsonEscape(esc, sizeof esc, radioP.stationName(i));
@@ -1427,7 +1431,7 @@ void setupWeb() {
       "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
       "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
       "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
-      "radio", "station", "radiostep", "radioauto"};
+      "radio", "station", "radiostep", "radioauto", "radiogain"};
     bool any = false;
     for (const char* k : keys)
       if (web.hasArg(k)) any |= handleCommand(k, web.arg(k).c_str());

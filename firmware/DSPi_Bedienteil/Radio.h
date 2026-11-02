@@ -58,6 +58,33 @@ struct Ring {
   }
 };
 
+// Pegelstufe zwischen Decoder und S/PDIF: 16-Bit-PCM mit festem Faktor (nur Absenken).
+// Viele Sender sind sehr laut gemastert; so bleibt Reserve fuer EQ/Loudness in der DSPi.
+class GainStream : public audio_tools::AudioStream {
+ public:
+  explicit GainStream(audio_tools::AudioStream& o) : out(o) {}
+  void setDb(float db) { factor = (int32_t)(powf(10.0f, db / 20.0f) * 32768.0f); }
+  void setAudioInfo(audio_tools::AudioInfo i) override { audio_tools::AudioStream::setAudioInfo(i); out.setAudioInfo(i); }
+  size_t write(const uint8_t* data, size_t len) override {
+    int32_t f = factor;
+    if (f >= 32768) return out.write(data, len);
+    const int16_t* in = (const int16_t*)data;
+    size_t n = len / 2, done = 0;
+    while (done < n) {
+      size_t k = min(n - done, sizeof buf / sizeof buf[0]);
+      for (size_t i = 0; i < k; i++) buf[i] = (int16_t)((in[done + i] * f) >> 15);
+      out.write((const uint8_t*)buf, k * 2);
+      done += k;
+    }
+    return len;
+  }
+  int availableForWrite() override { return out.availableForWrite(); }
+ private:
+  audio_tools::AudioStream& out;
+  volatile int32_t factor = 32768;
+  int16_t buf[256];
+};
+
 class Player {
  public:
   // ---------------- Start ----------------
@@ -69,6 +96,8 @@ class Player {
     mux = portMUX_INITIALIZER_UNLOCKED;
     loadStations();
     autoInput = prefs->getBool("rAuto", true);
+    gainDb = prefs->getFloat("rGain", -2.0f);
+    gain.setDb(gainDb);
     cur = constrain(prefs->getUChar("rCur", 0), 0, max(0, numStations - 1));
     ring.init(RING_SIZE);
     self = this;
@@ -93,6 +122,14 @@ class Player {
     play((cur + numStations + dir) % numStations);
   }
   void setAutoInput(bool on) { autoInput = on; prefs->putBool("rAuto", on); }
+  // Radio-Pegel in dB (-12 .. 0), wirkt sofort und nur auf das Radio
+  void setGainDb(float db) {
+    db = constrain(roundf(db * 2) / 2, -12.0f, 0.0f);
+    gainDb = db; gain.setDb(db);
+    if (prefs->getFloat("rGain", -2.0f) != db) prefs->putFloat("rGain", db);
+    ver++;
+  }
+  float gainDbValue() const { return gainDb; }
 
   // ---------------- Zustand ----------------
   bool on() const { return wantOn; }
@@ -140,6 +177,7 @@ class Player {
   const char* names[MAX_STATIONS];
   volatile int numStations = 0, cur = 0;
   volatile bool wantOn = false, autoInput = true;
+  volatile float gainDb = -2.0f;
   volatile int reqStation = -1;
   std::atomic<uint32_t> reqSeq{0}, ver{0};   // von beiden Kernen hochgezaehlt
   volatile State st = OFF;
@@ -159,7 +197,8 @@ class Player {
   audio_tools::SPDIFOutput spdif;
   audio_tools::MP3DecoderHelix mp3;
   audio_tools::AACDecoderHelix aac;
-  audio_tools::EncodedAudioStream dec{&spdif, &mp3};
+  GainStream gain{spdif};
+  audio_tools::EncodedAudioStream dec{&gain, &mp3};
   uint8_t netBuf[2048], decBuf[512];
 
   static void trim(char* s) {
