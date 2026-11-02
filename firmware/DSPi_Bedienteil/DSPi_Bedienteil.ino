@@ -2327,7 +2327,7 @@ void drawUi() {
 
 // ---------------- Startanimation ------------------------------------------
 // Eine Tonwelle laeuft ueber das Display, schwillt an und klingt ab; aus der
-// Mittellinie waechst dabei der DSPi-Schriftzug heraus. Dauer ca. 2,3 s, jede
+// Mittellinie waechst dabei der DSPi-Schriftzug heraus. Dauer ca. 3 s, jede
 // Taste bricht ab. WLAN und Radio verbinden sich waehrenddessen im Hintergrund.
 uint16_t blend565(uint16_t a, uint16_t b, float t) {
   t = constrain(t, 0.0f, 1.0f);
@@ -2338,7 +2338,9 @@ uint16_t blend565(uint16_t a, uint16_t b, float t) {
 static float easeInOut(float t) { t = constrain(t, 0.0f, 1.0f); return t * t * (3 - 2 * t); }
 
 void playIntro() {
-  const uint32_t T_GROW = 700, T_FORM = 1150, T_TEXT = 1750, T_END = 2300;
+  // 0-0,9 s Welle laeuft herein, bis 1,5 s oeffnet sich der Schriftzug, bis 2,3 s steht
+  // er mit den Linien links/rechts, danach blenden die Linien aus (Ende 3,0 s)
+  const uint32_t T_GROW = 900, T_FORM = 1500, T_TEXT = 2300, T_END = 3000;
   const int cy = 78;
   spr.setFont(&fonts::FreeSansBold24pt7b);
   spr.setTextSize(1.5f);
@@ -2354,7 +2356,7 @@ void playIntro() {
     analogWrite(PIN_LCD_BL, map(constrain((int)t, 0, 300), 0, 300, 0, map(cfg.brightness, 0, 100, 0, 255)));
 
     float reveal = easeInOut(t / (float)T_GROW);                       // Welle laeuft von links herein
-    float amp = 40.0f * easeInOut(t / 450.0f) * (1 - easeInOut((t - (float)T_GROW) / (T_FORM - T_GROW + 300)));
+    float amp = 40.0f * easeInOut(t / 600.0f) * (1 - easeInOut((t - (float)T_GROW) / (T_FORM - T_GROW + 400)));
     float band = easeInOut((t - (float)T_GROW) / (T_FORM - T_GROW));   // Schriftzug oeffnet sich aus der Linie
     float fadeLine = 1 - easeInOut((t - (float)T_TEXT) / (T_END - T_TEXT));
     float ph = t * 0.009f;
@@ -2377,14 +2379,6 @@ void playIntro() {
       spr.setTextColor(blend565(TFT_WHITE, ACC, band), BG);
       spr.drawString("DSPi", 160, cy + 2);
       spr.clearClipRect();
-    }
-    if (t > T_TEXT - 300) {
-      float a = easeInOut((t - (T_TEXT - 300.0f)) / 450.0f);
-      spr.setFont(&fonts::Font2); spr.setTextSize(1);
-      spr.setTextDatum(MC_DATUM);
-      spr.setTextColor(blend565(BG, TFT_LIGHTGREY, a), BG);
-      spr.drawString("Bedienteil", 160, cy + th / 2 + 18);
-      spr.setFont(&fonts::FreeSansBold24pt7b); spr.setTextSize(1.5f);
     }
     spr.pushSprite(0, 0);
   }
