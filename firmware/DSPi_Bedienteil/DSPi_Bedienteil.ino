@@ -83,7 +83,8 @@ constexpr float BAR_MIN = -60.0f;  // Balkenanzeige deckt -60..0 dB ab
 
 // Farben (RGB565)
 constexpr uint16_t BG = TFT_BLACK, ACC = 0x05FF, DIM = 0x4208, PANEL = 0x18E3,
-                   M_GREEN = 0x07E8, M_YELLOW = 0xFEA0, M_RED = 0xF8A2;
+                   M_GREEN = 0x07E8, M_YELLOW = 0xFEA0, M_RED = 0xF8A2,
+                   FOOT = 0x9CD3;   // Fusszeile Hauptanzeige (mittleres Grau, heller als DIM)
 
 // ---------------- Globale Objekte -----------------------------------------
 LGFX_TDisplayS3 tft;
@@ -2227,11 +2228,11 @@ void drawMain() {
   // Fusszeile: Uhrzeit (sonst Firmware) links, CPU rechts
   spr.setTextDatum(BL_DATUM);
   spr.setTextFont(1);
-  spr.setTextColor(DIM, BG);
+  spr.setTextColor(FOOT, BG);
   struct tm t;
   if (apMode) {
     char a[48]; snprintf(a, sizeof a, "WLAN %s  ->  %s", AP_SSID, WiFi.softAPIP().toString().c_str());
-    spr.setTextColor(ACC, BG); spr.drawString(a, 10, 166); spr.setTextColor(DIM, BG);
+    spr.setTextColor(ACC, BG); spr.drawString(a, 10, 166); spr.setTextColor(FOOT, BG);
   }
   else if (timeValid(&t)) { char clk[8]; strftime(clk, sizeof clk, "%H:%M", &t); spr.drawString(clk, 10, 166); }
   else spr.drawString(st.fw, 10, 166);
