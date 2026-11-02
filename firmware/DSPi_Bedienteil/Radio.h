@@ -316,6 +316,10 @@ class Player {
     if (!spdifOn) {
       auto c = spdif.defaultConfig();
       c.pin_data = pin; c.sample_rate = 44100; c.channels = 2; c.bits_per_sample = 16;
+      // DMA-Puffer: buffer_size zaehlt in I2S-Frames (8 Byte). Standard waeren 30 x 384 = 92 KB
+      // internes RAM, das neben Display-Sprite und WLAN nicht frei ist. 8 x 384 = 24 KB (~35 ms)
+      // reichen, weil der eigentliche Vorrat im Ringpuffer (PSRAM) liegt.
+      c.buffer_count = 8; c.buffer_size = 384;
       Serial.printf("Radio: starte S/PDIF an GPIO%d, freier Heap intern %u, groesster Block %u\n", pin,
                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
