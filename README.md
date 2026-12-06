@@ -4,6 +4,8 @@
 
 Angefangen als „mal sehen was draus wird“-Projekt mit einem PCM5102A-Board.
 
+![Weboberfläche](docs/weboberflaeche.png)
+
 ![Homescreen-Designer](docs/homescreen-designer.png)
 
 ## Hardware

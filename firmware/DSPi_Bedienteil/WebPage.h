@@ -1,4 +1,5 @@
 // WebPage.h - Web-Oberflaeche des Bedienteils (wird vom ESP32 unter "/" ausgeliefert)
+// Optik wie Lowtec192/Statusdisplay; Reiter per #bedienung, #eq, #designer, #einstellungen
 // API: /api/state (Zustand, schnell), /api/config (alle Einstellungen),
 //      /api/cmd?key=wert (Befehle), /api/scan (WLAN-Scan), POST /api/wifi, POST /api/mqtt,
 //      GET/POST /api/radiolist (Senderliste als Text, eine Zeile "Name | URL")
@@ -9,67 +10,82 @@
 static const char WEB_PAGE[] = R"HTML(<!doctype html>
 <html lang="de"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#000000">
-<title>DSPi</title>
+<meta name="theme-color" content="#14161a">
 <style>
-:root{--bg:#000;--panel:#14171a;--line:#24292e;--txt:#e6e6e6;--dim:#7a828a;--acc:#00bfff;--red:#ff3b30;--grn:#00e040;--yel:#ffd400}
+/* Stil wie Lowtec192/Statusdisplay: dunkel, orange Akzentfarbe, Karten im Raster, Navigation als Symbole im Kopf */
+:root{--bg:#14161a;--card:#1d2026;--panel:#1d2026;--line:#2c3038;--txt:#e6e6e6;--dim:#8a8f99;--acc:#ff7a1a;--in:#0f1114;--btn:#2a2e36;--ok:#4caf50;--grn:#4caf50;--yel:#ffb300;--red:#e53935}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-main{max-width:520px;margin:0 auto;padding:16px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;transition:box-shadow .15s}
-.card.clip{box-shadow:0 0 0 3px var(--red)}
-.card.warn{border-color:var(--acc)}
-.top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+#top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+header{padding:12px 16px 10px;display:flex;gap:14px;align-items:center;max-width:1100px;margin:auto}
+h1{font-size:18px;margin:0;color:var(--acc);flex:none}
+#hdr{color:var(--dim);font-size:13px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.nav{display:flex;gap:4px;margin-left:auto;flex:none}
+.nav a{color:var(--dim);text-decoration:none;display:flex;align-items:center;padding:6px;border-radius:8px;border:1px solid transparent}
+.nav svg{width:20px;height:20px;display:block}
+.nav a:hover{color:var(--acc);background:var(--card)}.nav a.on{color:var(--txt);background:var(--card);border-color:var(--line)}
+main{max-width:1100px;margin:auto;padding:14px}
+.tab{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.tab.on{display:grid}
+.stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+.full{grid-column:1/-1}
+@media(max-width:760px){.tab{grid-template-columns:minmax(0,1fr)}}
+#apcard{margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0;transition:box-shadow .15s}
+.card.clip{box-shadow:0 0 0 2px var(--red)}
+.card.warn{border-color:var(--yel);background:#2a2410}
+h2{font-size:14px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);margin:0;font-weight:600}
+details>summary{list-style:none;pointer-events:none;margin-bottom:10px}
+details>summary::-webkit-details-marker{display:none}
+details details>summary{pointer-events:auto;cursor:pointer;margin:0}
+details details>summary::after{content:" \203A";color:var(--dim)}
+details details[open]>summary{margin-bottom:6px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .preset{color:var(--acc);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .src{color:var(--dim);font-size:13px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--red);display:inline-block;margin-left:6px}
-.dot.on{background:var(--grn)}
+.dot.on{background:var(--ok)}
 .badges{min-height:18px;color:var(--acc);font-size:13px;text-align:right}
 .volrow{display:flex;align-items:center;gap:14px;margin:10px 0 4px}
 .vol{font:600 52px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;letter-spacing:-1px}
 .vol small{font-size:18px;color:var(--dim);margin-left:4px;font-weight:400}
 .vol.muted{color:var(--red)}
 .meters{margin-left:auto;display:flex;gap:3px;align-items:flex-end;height:64px}
-.m{width:9px;height:100%;background:#1c2024;border-radius:2px;position:relative;overflow:hidden}
-.m i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,var(--grn) 0 75%,var(--yel) 75% 94%,var(--red) 94%) bottom/100% 64px no-repeat}
+.m{width:9px;height:100%;background:#07080a;border-radius:2px;position:relative;overflow:hidden}
+.m i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,#4caf50 0 75%,#ffb300 75% 94%,#e53935 94%) bottom/100% 64px no-repeat}
 .m b{position:absolute;left:0;right:0;height:2px;background:#fff}
 .m.gap{margin-left:5px}
 .slider{position:relative;margin:14px 0 6px}
-input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;outline:none;background:#2a2f34;margin:10px 0}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid var(--panel);box-shadow:0 0 0 1px var(--line)}
-input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid var(--panel)}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;outline:none;background:#3a3f48;margin:10px 0;accent-color:var(--acc)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--acc);border:3px solid var(--card)}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--acc);border:3px solid var(--card)}
 #slider{height:14px;border-radius:7px;margin:0;background:linear-gradient(90deg,#1e5ac8 0%,#00beff 55%,#32d7aa 80%,#ebc83c 93%,#fa7832 100%)}
-#slider::-webkit-slider-thumb{width:26px;height:26px;border-color:var(--bg)}
-.shade{position:absolute;top:0;right:0;height:14px;background:rgba(0,0,0,.72);border-radius:0 7px 7px 0;pointer-events:none}
+#slider::-webkit-slider-thumb{width:26px;height:26px;background:#fff;border-color:var(--card)}
+.shade{position:absolute;top:0;right:0;height:14px;background:rgba(10,11,13,.75);border-radius:0 7px 7px 0;pointer-events:none}
 .limit{position:absolute;top:-4px;width:2px;height:22px;background:#fff;display:none;pointer-events:none}
 .btns{display:flex;gap:8px;margin-top:12px}
-button,select,input[type=text],input[type=password],input[type=number]{font:inherit;color:var(--txt);background:#1c2024;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
-button{cursor:pointer}
+button{background:var(--btn);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}
 button:active{transform:scale(.97)}
-button.on{background:var(--acc);color:#001018;border-color:var(--acc);font-weight:600}
+select,input[type=text],input[type=password],input[type=number]{font:inherit;color:var(--txt);background:var(--in);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
+button.on,button.pri,button.play.on{background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
 button.mute.on{background:var(--red);border-color:var(--red);color:#fff}
 button.play{min-width:52px}
-button.play.on{background:var(--acc);color:#001018;border-color:var(--acc)}
-button.pri{background:var(--acc);color:#001018;border-color:var(--acc);font-weight:600}
+.btns>button{padding:9px 14px}
 .grow{flex:1}
-h2{font-size:12px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;margin:0}
-details>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
-details>summary::-webkit-details-marker{display:none}
-details>summary::after{content:"\203A";color:var(--dim);font-size:20px;transition:transform .15s}
-details[open]>summary::after{transform:rotate(90deg)}
-details[open]>summary{margin-bottom:10px}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.chips button{padding:8px 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chips button{padding:6px 11px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
 .row.first,summary+.row{border-top:0}
 .row label{flex:1}
 .rng{display:block;padding:6px 0 2px;border-top:1px solid var(--line)}
 .rng .hd{display:flex;justify-content:space-between}
 .rng .v{color:var(--acc);font-variant-numeric:tabular-nums}
-.sw{width:50px;height:28px;border-radius:14px;background:#2a2f34;position:relative;border:0;padding:0;flex:none}
-.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#9aa3ab;transition:left .15s}
-.sw.on{background:var(--acc)}.sw.on::after{left:25px;background:#fff}
-.sw.red.on{background:var(--red)}
+.sw{width:34px;height:19px;border-radius:10px;background:#3a3f48;position:relative;border:0;padding:0;flex:none;transition:.15s}
+.sw:hover{border:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#cfd3da;transition:.15s}
+.sw.on{background:var(--acc)}.sw.on::after{left:17px;background:#111}
+.sw.red.on{background:var(--red)}.sw.red.on::after{background:#fff}
 .out{border-top:1px solid var(--line);padding:8px 0}
 .out .hd{display:flex;justify-content:space-between;align-items:center}
 .out .hd b{color:var(--acc)}
@@ -77,93 +93,83 @@ details[open]>summary{margin-bottom:10px}
 .grid2 .rng{border-top:0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
 .kv span:nth-child(odd){color:var(--dim)}
-.field{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+.field{display:flex;flex-direction:column;gap:3px;margin-top:8px}
 .field span{color:var(--dim);font-size:13px}
 .field input{width:100%}
-.nets{display:flex;flex-direction:column;gap:6px;margin-top:10px}
-.nets button{text-align:left;display:flex;justify-content:space-between}
+.nets{display:flex;flex-direction:column;margin-top:6px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.nets:empty{display:none}
+.nets button{text-align:left;display:flex;justify-content:space-between;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:7px 10px}
+.nets button:hover{background:var(--btn)}.nets button:last-child{border-bottom:0}
 .nets small{color:var(--dim)}
 .hint{color:var(--dim);font-size:13px;margin-top:8px}
 .msg{color:var(--acc);font-size:13px;margin-top:8px;min-height:18px}
-.foot{color:var(--dim);font-size:12px;text-align:center;margin-top:4px}
+input[type=checkbox],input[type=radio]{accent-color:var(--acc)}
+input[type=file]{color:var(--dim);font:inherit;font-size:13px}
+input[type=file]::file-selector-button{background:var(--btn);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin-right:8px;font:inherit;cursor:pointer}
+footer.credit{max-width:1100px;margin:6px auto 22px;padding:0 16px;text-align:center;font-size:12px;color:var(--dim)}
 .off .needdspi{opacity:.45;pointer-events:none}
 .eqtop{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .eqtop select{flex:1}
 .eqtop label{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px}
-#eqc{width:100%;height:220px;display:block;margin:12px 0 6px;border-radius:10px;background:#0b0d0f;touch-action:none}
+#eqc{width:100%;height:300px;display:block;margin:12px 0 6px;border-radius:8px;border:1px solid var(--line);background:#07080a;touch-action:none}
+#eqbands,#eqxo{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));column-gap:28px}
+@media(max-width:760px){#eqc{height:220px}#eqbands,#eqxo{grid-template-columns:minmax(0,1fr)}}
 .band{border-top:1px solid var(--line);padding:8px 0}
-.band.sel{background:linear-gradient(90deg,rgba(0,191,255,.10),transparent);margin:0 -16px;padding:8px 16px}
+.band.sel{box-shadow:inset 3px 0 var(--acc);background:#2a2117;padding-left:8px}
 .band.flat .bp{display:none}
 .bh{display:flex;align-items:center;gap:8px}
-.bn{width:24px;height:24px;border-radius:50%;background:#1c2024;display:grid;place-items:center;font-size:12px;color:var(--dim);flex:none}
+.bn{width:24px;height:24px;border-radius:50%;background:var(--btn);display:grid;place-items:center;font-size:12px;color:var(--dim);flex:none}
 .band.act .bn{background:var(--c);color:#000;font-weight:700}
-.bh select{flex:1;padding:6px 10px}
+.bh select{flex:1;padding:5px 8px}
 .bp{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px;margin-top:6px}
 .bp label{display:flex;flex-direction:column;font-size:12px;color:var(--dim)}
-.bp input{padding:6px 8px;width:100%}
+.bp input{padding:5px 8px;width:100%}
 .bp input:disabled{opacity:.35}
-.sw.sm{width:40px;height:22px;border-radius:11px}.sw.sm::after{width:16px;height:16px}.sw.sm.on::after{left:21px}
-.eqsub{margin-top:14px}
-/* ---- Layout: Handy eine Spalte, ab 800 px zwei, ab 1200 px drei Spalten ---- */
-#app{display:flex;flex-direction:column}
-.col{display:contents}
-#apcard{order:0}#main{order:1}#radiocard{order:2}#presetcard{order:3}#klangcard{order:4}#eqcard{order:5}
-#outcard{order:6}#testcard{order:7}#dispcard{order:8}#netcard{order:9}#statcard{order:10}#laycard{order:11}#foot{order:12}
-@media (min-width:800px){
-  main{max-width:1080px;padding:20px}
-  #app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"c1 c2" "c1 c3" "out out" "eq eq" "lay lay" "ft ft";column-gap:16px;align-items:start}
-  .col{display:block}
-  #c1{grid-area:c1}#c2{grid-area:c2}#c3{grid-area:c3}#outcard{grid-area:out}#eqcard{grid-area:eq}#laycard{grid-area:lay}#foot{grid-area:ft}
-  #outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));column-gap:28px}
-  #eqc{height:280px}
-}
-@media (min-width:1200px){
-  main{max-width:1560px}
-  #app{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"c1 c2 c3" "out out out" "eq eq eq" "lay lay lay" "ft ft ft"}
-  #eqc{height:340px}
-  #eqbands,#eqxo{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}
-  .band.sel{margin:0 -10px;padding:8px 10px}
-}
+.sw.sm{width:30px;height:17px}.sw.sm::after{width:13px;height:13px}.sw.sm.on::after{left:15px}
+.eqsub{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
+#outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));column-gap:28px}
 /* ---- Homescreen-Designer ---- */
 .ldes{display:grid;gap:14px;margin-top:12px}
 @media (min-width:900px){.ldes{grid-template-columns:minmax(0,3fr) minmax(280px,2fr)}}
 .lcvwrap canvas{width:100%;aspect-ratio:320/170;display:block;border-radius:8px;border:1px solid var(--line);background:#000;touch-action:none;cursor:crosshair;outline:none}
 .lcvwrap canvas:focus{border-color:var(--acc)}
 #lelist{margin-top:10px;display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto}
-.lrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:8px;background:#1c2024;cursor:pointer}
-.lrow.sel{outline:1px solid var(--acc)}
+.lrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;background:var(--in);border:1px solid var(--line);cursor:pointer}
+.lrow.sel{border-color:var(--acc)}
 .lrow .lt{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .lrow small{color:var(--dim)}
-.lrow button{padding:2px 8px;border-radius:6px;flex:none}
+.lrow button{padding:2px 8px;flex:none}
 @media (max-width:480px){.lrow button{padding:2px 6px}.lrow{gap:4px}}
 .lpg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .lf{display:flex;flex-direction:column;font-size:12px;color:var(--dim);gap:3px;min-width:0}
 .lf input,.lf select{padding:6px 8px;width:100%}
-.lf input[type=color]{padding:2px;height:34px}
+.lf input[type=color]{padding:2px;height:34px;background:var(--in);border:1px solid var(--line);border-radius:6px}
+input[type=color]{background:var(--in);border:1px solid var(--line);border-radius:6px}
 .lck{display:block;margin-top:8px;font-size:14px}
 .lph{margin-bottom:8px;color:var(--acc)}
 .lchips button{padding:4px 8px;font-size:12px}
-.limg{display:inline-flex;align-items:center;gap:6px;background:#1c2024;border:1px solid var(--line);border-radius:10px;padding:4px 6px}
+.limg{display:inline-flex;align-items:center;gap:6px;background:var(--in);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
 .limg img{max-width:64px;max-height:34px;background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0 0/8px 8px}
 .limg small{color:var(--dim);font-size:11px;line-height:1.2}
 .limg button{padding:2px 8px}
-code{color:var(--acc);font-size:12px}
+code{background:var(--in);padding:1px 5px;border-radius:4px;color:var(--acc);font-size:12px}
 .np{margin-top:10px;min-height:44px}
 .np .sn{color:var(--acc);font-weight:600}
 .np .ti{font-size:14px;margin-top:2px;word-break:break-word}
 .np .rs{color:var(--dim);font-size:12px;margin-top:2px}
 .np .rs.err{color:var(--red)}
-textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--txt);background:#1c2024;border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px;resize:vertical}
-
+textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--txt);background:var(--in);border:1px solid var(--line);border-radius:6px;padding:10px;margin-top:10px;resize:vertical}
 </style></head>
-<body><main id="app">
-
-<div class="col" id="c1">
+<body>
+<div id="top"><header><h1>DSPi</h1><span id="hdr">verbinde …</span><nav class="nav"><a href="#bedienung" data-tab="bedienung" title="Bedienung" aria-label="Bedienung"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></a><a href="#eq" data-tab="eq" title="Equalizer" aria-label="Equalizer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></a><a href="#designer" data-tab="designer" title="Homescreen-Designer" aria-label="Homescreen-Designer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 13l3-3 2 2 3-4 4 5"/></svg></a><a href="#einstellungen" data-tab="einstellungen" title="Einstellungen" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a></nav></header></div>
+<main id="app">
 <div class="card warn" id="apcard" style="display:none">
   <h2 style="color:var(--acc)">WLAN einrichten</h2>
   <div class="hint">Das Bedienteil ist im Setup-Modus. Unten unter <b>Netzwerk</b> dein WLAN auswählen und das Passwort eingeben. Danach startet es neu und verbindet sich.</div>
 </div>
 
+<div class="tab" id="tab-bedienung">
+<div class="stack">
 <div class="card needdspi" id="main">
   <div class="top"><span class="preset" id="pname">DSPi</span><span class="src"><span id="src"></span><span class="dot" id="dot"></span></span></div>
   <div class="badges" id="badges"></div>
@@ -172,6 +178,28 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="btns"><button id="down">&minus;</button><button class="mute grow" id="mute">Mute</button><button class="play" id="mplay" title="Radio Play/Stopp">&#9654;</button><button id="up">+</button></div>
 </div>
 
+<div class="card needdspi" id="presetcard"><h2>Presets</h2>
+  <div class="chips" id="presets"></div>
+  <div class="row" style="margin-top:10px;flex-wrap:wrap"><label>Aktuelle Einstellungen speichern in</label>
+    <select id="saveslot"></select><button id="savebtn">Speichern</button></div>
+</div>
+
+<details class="card needdspi" id="klangcard"><summary><h2>Klang</h2></summary>
+  <div class="row"><label>Nachtmodus</label><button class="sw" data-k="night"></button></div>
+  <div class="row"><label>Loudness</label><button class="sw" data-k="loudness"></button></div>
+  <div class="rng"><div class="hd"><span>Loudness-Stärke</span><span class="v" id="v-loudint"></span></div>
+    <input type="range" data-k="loudint" min="0" max="200" step="10" data-u="%"></div>
+  <div class="row"><label>Leveller</label><button class="sw" data-k="leveller"></button></div>
+  <div class="row"><label>Crossfeed</label><button class="sw" data-k="crossfeed"></button></div>
+  <div class="row"><label>EQ-Bypass</label><button class="sw" data-k="bypass"></button></div>
+  <div class="rng"><div class="hd"><span>Preamp</span><span class="v" id="v-preamp"></span></div>
+    <input type="range" data-k="preamp" min="-30" max="12" step="0.5" data-u="dB"></div>
+  <div class="row"><label>Eingang</label><select data-k="input"><option value="0">USB</option><option value="1">S/PDIF</option><option value="2">I2S</option></select></div>
+  <div class="row"><label>Sleep-Timer <span class="src" id="sleeprem"></span></label>
+    <select id="sleep"><option value="0">aus</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option><option value="90">90 min</option><option value="120">120 min</option></select></div>
+</details>
+</div>
+<div class="stack">
 <div class="card" id="radiocard"><div class="top"><h2>Radio</h2><button class="sw" id="radioon"></button></div>
   <div class="np"><div class="sn" id="rname">–</div><div class="ti" id="rtitle"></div><div class="rs" id="rstate"></div></div>
   <div class="chips" id="stations"></div>
@@ -187,31 +215,6 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   </details>
 </div>
 
-<div class="card needdspi" id="presetcard"><h2>Presets</h2>
-  <div class="chips" id="presets"></div>
-  <div class="row" style="margin-top:10px;flex-wrap:wrap"><label>Aktuelle Einstellungen speichern in</label>
-    <select id="saveslot"></select><button id="savebtn">Speichern</button></div>
-</div>
-
-</div>
-
-<div class="col" id="c2">
-<details class="card needdspi" id="klangcard" open><summary><h2>Klang</h2></summary>
-  <div class="row"><label>Nachtmodus</label><button class="sw" data-k="night"></button></div>
-  <div class="row"><label>Loudness</label><button class="sw" data-k="loudness"></button></div>
-  <div class="rng"><div class="hd"><span>Loudness-Stärke</span><span class="v" id="v-loudint"></span></div>
-    <input type="range" data-k="loudint" min="0" max="200" step="10" data-u="%"></div>
-  <div class="row"><label>Leveller</label><button class="sw" data-k="leveller"></button></div>
-  <div class="row"><label>Crossfeed</label><button class="sw" data-k="crossfeed"></button></div>
-  <div class="row"><label>EQ-Bypass</label><button class="sw" data-k="bypass"></button></div>
-  <div class="rng"><div class="hd"><span>Preamp</span><span class="v" id="v-preamp"></span></div>
-    <input type="range" data-k="preamp" min="-30" max="12" step="0.5" data-u="dB"></div>
-  <div class="row"><label>Eingang</label><select data-k="input"><option value="0">USB</option><option value="1">S/PDIF</option><option value="2">I2S</option></select></div>
-  <div class="row"><label>Sleep-Timer <span class="src" id="sleeprem"></span></label>
-    <select id="sleep"><option value="0">aus</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option><option value="90">90 min</option><option value="120">120 min</option></select></div>
-</details>
-
-
 <details class="card needdspi" id="testcard"><summary><h2>Testton</h2></summary>
   <div class="row"><label>Testton</label><button class="sw red" id="tone"></button></div>
   <div class="msg" id="toneerr" style="color:var(--red);margin-top:0"></div>
@@ -223,20 +226,23 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="hint">Der Testton stoppt automatisch, wenn diese Seite geschlossen wird. Lautstärke und Ausgangspegel wirken weiterhin.</div>
 </details>
 </div>
-
-<details class="card needdspi" id="outcard"><summary><h2>Ausgänge</h2></summary>
+<details class="full card needdspi" id="outcard"><summary><h2>Ausgänge</h2></summary>
   <div id="outs"></div>
 </details>
+</div>
 
-<details class="card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
+<div class="tab" id="tab-eq">
+<details class="full card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
   <div class="eqtop"><select id="eqch"></select><label><input type="checkbox" id="eqlink" checked> <span id="eqlinkt">L/R gekoppelt</span></label><button id="eqreload" title="neu laden">&#x21bb;</button></div>
   <canvas id="eqc"></canvas>
   <div class="hint" style="margin-top:0">Punkte ziehen: waagerecht = Frequenz, senkrecht = Verstärkung. Änderungen wirken sofort; dauerhaft über <b>Preset speichern</b>.</div>
   <div id="eqbands"></div>
   <div class="eqsub" id="xowrap"><h2>Frequenzweiche</h2><div id="eqxo"></div></div>
 </details>
+</div>
 
-<details class="card" id="laycard"><summary><h2>Homescreen-Designer</h2></summary>
+<div class="tab" id="tab-designer">
+<details class="full card" id="laycard"><summary><h2>Homescreen-Designer</h2></summary>
   <div class="hint" id="lnofat" style="display:none;color:var(--red)">Kein Dateisystem auf dem Bedienteil. Partitionsschema „16M Flash (3MB APP/9.9MB FATFS)“ wählen, dann lassen sich Layouts und Bilder speichern.</div>
   <div class="eqtop"><select id="lslot"></select><input type="text" id="lname" maxlength="23" placeholder="Name" style="flex:1;min-width:120px">
     <label><input type="checkbox" id="llive" checked> live am Gerät</label></div>
@@ -259,22 +265,10 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="hint">Bilder werden im Browser verkleinert und als PNG gespeichert (max. 400 KB). Durchsichtige Bereiche bleiben durchsichtig.</div>
   <div class="hint">Platzhalter für Texte: <span id="lph"></span></div>
 </details>
+</div>
 
-
-
-
-
-<div class="col" id="c3">
-<details class="card" id="dispcard"><summary><h2>Display</h2></summary>
-  <div class="rng"><div class="hd"><span>Helligkeit</span><span class="v" id="v-bright"></span></div>
-    <input type="range" data-k="bright" min="10" max="100" step="10" data-u="%" data-set="change"></div>
-  <div class="row"><label>Standby nach</label><select data-k="standby"><option value="0">aus</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">5 min</option><option value="4">10 min</option><option value="5">30 min</option></select></div>
-  <div class="rng"><div class="hd"><span>Standby-Helligkeit</span><span class="v" id="v-standbybright"></span></div>
-    <input type="range" data-k="standbybright" min="0" max="50" step="5" data-u="%" data-set="change"></div>
-  <div class="rng"><div class="hd"><span>Nacht-Limit</span><span class="v" id="v-nightlimit"></span></div>
-    <input type="range" data-k="nightlimit" min="-50" max="0" step="1" data-u="dB" data-set="change"></div>
-</details>
-
+<div class="tab" id="tab-einstellungen">
+<div class="stack">
 <details class="card" id="netcard"><summary><h2>Netzwerk</h2></summary>
   <div class="kv" id="netinfo"></div>
   <div class="field"><span>WLAN</span>
@@ -297,14 +291,25 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="btns"><button class="pri grow" id="mqttsave">MQTT speichern</button></div>
   <div class="msg" id="mqttmsg"></div>
 </details>
+</div>
+<div class="stack">
+<details class="card" id="dispcard"><summary><h2>Display</h2></summary>
+  <div class="rng"><div class="hd"><span>Helligkeit</span><span class="v" id="v-bright"></span></div>
+    <input type="range" data-k="bright" min="10" max="100" step="10" data-u="%" data-set="change"></div>
+  <div class="row"><label>Standby nach</label><select data-k="standby"><option value="0">aus</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">5 min</option><option value="4">10 min</option><option value="5">30 min</option></select></div>
+  <div class="rng"><div class="hd"><span>Standby-Helligkeit</span><span class="v" id="v-standbybright"></span></div>
+    <input type="range" data-k="standbybright" min="0" max="50" step="5" data-u="%" data-set="change"></div>
+  <div class="rng"><div class="hd"><span>Nacht-Limit</span><span class="v" id="v-nightlimit"></span></div>
+    <input type="range" data-k="nightlimit" min="-50" max="0" step="1" data-u="dB" data-set="change"></div>
+</details>
 
 <details class="card" id="statcard"><summary><h2>Status</h2></summary>
   <div class="kv" id="status"></div>
 </details>
 </div>
-
-<div class="foot" id="foot"></div>
+</div>
 </main>
+<footer class="credit" id="foot"></footer>
 <script>
 const $=id=>document.getElementById(id),qa=s=>[...document.querySelectorAll(s)];
 let S=null,C=null,drag=0,touched=0,sleepChoice=0;
@@ -342,6 +347,7 @@ function render(s){
     sel.value=String(sleepChoice)}
   if(s.radio)renderRadio(s.radio);
   meters(s.meters);$('foot').textContent=(s.fw||'DSPi nicht verbunden')+'  ·  CPU '+s.cpu+' %';
+  $('hdr').textContent=s.online?('P'+s.preset+(s.presetName?' '+s.presetName:'')+'  ·  '+s.source+'  ·  '+(s.mute?'MUTE':(+s.vol).toFixed(1)+' dB')):(s.ap?'WLAN-Setup':'DSPi nicht verbunden');
 }
 function showVol(v){if(S&&S.mute)return;$('vol').innerHTML=(+v).toFixed(1)+'<small>dB</small>';$('shade').style.width=(100-pct(v,+$('slider').min))+'%'}
 function meters(m){const el=$('meters');if(el.children.length!==m.length){el.innerHTML='';m.forEach((x,i)=>{const d=document.createElement('div');d.className='m'+(i===2?' gap':'');d.title=x.l;d.innerHTML='<i></i><b></b>';el.appendChild(d)})}
@@ -384,7 +390,7 @@ function renderConfig(c){
   if(!$('ssid').value&&document.activeElement!==$('ssid'))$('ssid').value=n.ssid;
   $('wpass').placeholder=n.ssid?'leer lassen = bisheriges behalten':'WLAN-Passwort';
   if(!$('mhost').dataset.init){$('mhost').dataset.init=1;$('mhost').value=n.mqttHost;$('mport').value=n.mqttPort;$('muser').value=n.mqttUser;$('mbase').value=n.mqttBase;$('mpass').placeholder=n.mqttHasPass?'gespeichert, leer = behalten':'';setSw($('mann'),n.mqttAnnounce)}
-  if(n.ap)$('netcard').open=true;
+  if(n.ap&&location.hash!=='#einstellungen')location.hash='einstellungen';
   // Status
   const st=c.status;
   $('status').innerHTML=kv([['Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min']]);
@@ -683,11 +689,17 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
   fetch('/api/mqtt',{method:'POST',body:b}).then(r=>r.text()).then(()=>{$('mqttmsg').textContent='Gespeichert. Verbindung wird aufgebaut …';setTimeout(loadConfig,2500)}).catch(()=>{$('mqttmsg').textContent='Fehler beim Speichern.'})};
 
 // ---- Abfragen ----
-function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('dot').classList.remove('on')}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
+function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('dot').classList.remove('on');$('hdr').textContent='Bedienteil nicht erreichbar'}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
-if(matchMedia('(min-width:1200px)').matches)['outcard','dispcard','statcard'].forEach(id=>$(id).open=true);
-else if(matchMedia('(min-width:800px)').matches)['outcard','statcard'].forEach(id=>$(id).open=true);
+// ---- Reiter (Navigation im Kopf); Karten eines Reiters sind immer offen ----
+const TABS=['bedienung','eq','designer','einstellungen'];
+function showTab(t){if(!TABS.includes(t))t='bedienung';
+  TABS.forEach(x=>{const on=x===t;$('tab-'+x).classList.toggle('on',on);
+    qa('#tab-'+x+' > details.card, #tab-'+x+' > .stack > details.card').forEach(d=>{if(d.open!==on)d.open=on})});
+  qa('.nav a').forEach(a=>a.classList.toggle('on',a.dataset.tab===t))}
+addEventListener('hashchange',()=>showTab(location.hash.slice(1)));
+showTab(location.hash.slice(1));
 poll();loadConfig();loadRadioList();setTimeout(cfgLoop,5000);
 </script></body></html>
 )HTML";
