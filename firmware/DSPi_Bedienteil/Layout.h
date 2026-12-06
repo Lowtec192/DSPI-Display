@@ -4,7 +4,11 @@
 // (spaeter = weiter oben). Gespeichert wird als einfacher Text, eine Zeile pro Eintrag:
 //   N|Name
 //   G|bg                                  Hintergrundfarbe (RGB565 hex)
-//   E|typ|x|y|w|h|font|size|datum|cond|flags|c1|c2|text
+//   E|typ|x|y|w|h|font|size|datum|cond|flags|c1|c2|text|fx|fxs|fxc
+//                                         fx = Kontrast-Effekt (0 aus, 1 Schatten, 2 Schein, 3 Hinterlegung),
+//                                         fxs = Staerke 1..3, fxc = Farbe; die drei Felder sind optional
+//   Pegelanzeige: text = Kanalauswahl, z. B. "i1:L i2:R o1-3" oder "o1:HT o2:TT o3:SW"
+//                 (i = Eingang, o = Ausgang, 1-basiert, Bereiche mit -, ":xyz" = Beschriftung; leer = automatisch)
 // Layout 0 ist das eingebaute Standardlayout, 1..4 liegen als /layoutN.txt im FFat.
 #pragma once
 #include <Arduino.h>
@@ -39,8 +43,11 @@ struct El {
   uint8_t type = 0, font = 1, size = 1, datum = 0, cond = 0, flags = 0;
   int16_t x = 0, y = 0, w = 0, h = 0;
   uint16_t c1 = 0xFFFF, c2 = 0;
+  uint8_t fx = 0, fxs = 1;     // Kontrast-Effekt und Staerke
+  uint16_t fxc = 0;            // Effektfarbe
   char text[TEXT_LEN] = "";
 };
+enum Fx : uint8_t { FX_NONE, FX_SHADOW, FX_GLOW, FX_BACKDROP, FX_COUNT };
 
 struct Layout {
   char name[NAME_LEN] = "Standard";
@@ -87,8 +94,8 @@ inline void serialize(const Layout& L, String& out) {
   snprintf(line, sizeof line, "N|%s\nG|%04X\n", L.name, L.bg); out += line;
   for (int i = 0; i < L.n; i++) {
     const El& e = L.el[i];
-    snprintf(line, sizeof line, "E|%u|%d|%d|%d|%d|%u|%u|%u|%u|%u|%04X|%04X|%s\n", e.type, e.x, e.y, e.w, e.h,
-             e.font, e.size, e.datum, e.cond, e.flags, e.c1, e.c2, e.text);
+    snprintf(line, sizeof line, "E|%u|%d|%d|%d|%d|%u|%u|%u|%u|%u|%04X|%04X|%s|%u|%u|%04X\n", e.type, e.x, e.y, e.w, e.h,
+             e.font, e.size, e.datum, e.cond, e.flags, e.c1, e.c2, e.text, e.fx, e.fxs, e.fxc);
     out += line;
   }
 }
@@ -108,11 +115,11 @@ inline bool parse(const char* text, Layout& L, char* err, size_t errLen) {
     if (l[0] == 'G') { t.bg = (uint16_t)strtoul(l + 2, nullptr, 16); continue; }
     if (l[0] != 'E') continue;
     if (t.n >= MAX_EL) { snprintf(err, errLen, "Maximal %d Elemente", MAX_EL); return false; }
-    // 13 Felder, das letzte (Text) darf leer sein
-    char* f[14]; int nf = 0;
+    // 13 Felder (der Text darf leer sein), optional 3 weitere fuer den Kontrast-Effekt
+    char* f[16]; int nf = 0;
     char* s = l + 2;
     f[nf++] = s;
-    while (*s && nf < 13) { if (*s == '|') { *s = 0; f[nf++] = s + 1; } s++; }
+    while (*s && nf < 16) { if (*s == '|') { *s = 0; f[nf++] = s + 1; } s++; }
     if (nf < 13) continue;   // kaputte Zeile ueberspringen
     El x;
     x.type  = (uint8_t)atoi(f[0]);
@@ -124,6 +131,11 @@ inline bool parse(const char* text, Layout& L, char* err, size_t errLen) {
     x.flags = (uint8_t)atoi(f[9]);
     x.c1 = (uint16_t)strtoul(f[10], nullptr, 16); x.c2 = (uint16_t)strtoul(f[11], nullptr, 16);
     strlcpy(x.text, f[12], sizeof x.text);
+    if (nf >= 16) {
+      x.fx = constrain(atoi(f[13]), 0, FX_COUNT - 1);
+      x.fxs = constrain(atoi(f[14]), 1, 3);
+      x.fxc = (uint16_t)strtoul(f[15], nullptr, 16);
+    }
     t.el[t.n++] = x;
   }
   if (!t.name[0]) strlcpy(t.name, "Layout", sizeof t.name);

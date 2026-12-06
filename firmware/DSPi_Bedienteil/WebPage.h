@@ -11,6 +11,7 @@ static const char WEB_PAGE[] = R"HTML(<!doctype html>
 <html lang="de"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#14161a">
+<title>DSPi-Display</title>
 <style>
 /* Stil wie Lowtec192/Statusdisplay: dunkel, orange Akzentfarbe, Karten im Raster, Navigation als Symbole im Kopf */
 :root{--bg:#14161a;--card:#1d2026;--panel:#1d2026;--line:#2c3038;--txt:#e6e6e6;--dim:#8a8f99;--acc:#ff7a1a;--in:#0f1114;--btn:#2a2e36;--ok:#4caf50;--grn:#4caf50;--yel:#ffb300;--red:#e53935}
@@ -113,6 +114,19 @@ body.hasbg #top{background:rgba(20,22,26,calc(var(--cardA,.83) - .05));backdrop-
 body.hasbg footer.credit{color:#c8ccd4;text-shadow:0 1px 3px #000}
 input[type=file]{color:var(--dim);font:inherit;font-size:13px}
 input[type=file]::file-selector-button{background:var(--btn);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin-right:8px;font:inherit;cursor:pointer}
+footer.credit a{color:var(--dim)}footer.credit a:hover{color:var(--acc)}
+.dwrap canvas{width:100%;aspect-ratio:320/170;display:block;border-radius:8px;border:1px solid var(--line);background:#000;cursor:pointer;touch-action:pan-y;user-select:none}
+#main.clip .dwrap canvas{border-color:var(--red)}
+.lmc{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.lmc .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:4px 10px;margin-top:6px}
+.lmc label{display:flex;align-items:center;gap:4px;font-size:13px}.lmc input[type=text]{width:46px;padding:3px 5px;font-size:12px}
+.lmc .w{color:var(--red);font-size:12px}
+.hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-top:10px}
+.hc{position:relative;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--in)}
+.hc .ht{font-size:12px;color:var(--dim);display:flex;justify-content:space-between;gap:8px}.hc .ht b{color:var(--txt);font-weight:500}
+.hc canvas{width:100%;height:110px;display:block;margin-top:4px;cursor:crosshair}
+.hc .tip{position:absolute;top:26px;pointer-events:none;background:#000d;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font-size:12px;white-space:nowrap;display:none;z-index:2}
+.seg{display:flex;gap:6px}.seg button{padding:5px 11px}
 footer.credit{max-width:1100px;margin:6px auto 22px;padding:0 16px;text-align:center;font-size:12px;color:var(--dim)}
 .off .needdspi{opacity:.45;pointer-events:none}
 .eqtop{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -168,7 +182,7 @@ code{background:var(--in);padding:1px 5px;border-radius:4px;color:var(--acc);fon
 textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--txt);background:var(--in);border:1px solid var(--line);border-radius:6px;padding:10px;margin-top:10px;resize:vertical}
 </style></head>
 <body>
-<div id="top"><header><h1>DSPi</h1><span id="hdr">verbinde …</span><nav class="nav"><a href="#bedienung" data-tab="bedienung" title="Bedienung" aria-label="Bedienung"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></a><a href="#eq" data-tab="eq" title="Equalizer" aria-label="Equalizer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></a><a href="#designer" data-tab="designer" title="Homescreen-Designer" aria-label="Homescreen-Designer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 13l3-3 2 2 3-4 4 5"/></svg></a><a href="#einstellungen" data-tab="einstellungen" title="Einstellungen" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a></nav></header></div>
+<div id="top"><header><h1>DSPi-Display</h1><span id="hdr">verbinde …</span><nav class="nav"><a href="#bedienung" data-tab="bedienung" title="Bedienung" aria-label="Bedienung"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></a><a href="#eq" data-tab="eq" title="Equalizer" aria-label="Equalizer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></a><a href="#designer" data-tab="designer" title="Homescreen-Designer" aria-label="Homescreen-Designer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 13l3-3 2 2 3-4 4 5"/></svg></a><a href="#einstellungen" data-tab="einstellungen" title="Einstellungen" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a></nav></header></div>
 <main id="app">
 <div class="card warn" id="apcard" style="display:none">
   <h2 style="color:var(--acc)">WLAN einrichten</h2>
@@ -178,9 +192,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 <div class="tab" id="tab-bedienung">
 <div class="stack">
 <div class="card needdspi" id="main">
-  <div class="top"><span class="preset" id="pname">DSPi</span><span class="src"><span id="src"></span><span class="dot" id="dot"></span></span></div>
-  <div class="badges" id="badges"></div>
-  <div class="volrow"><div class="vol" id="vol">--<small>dB</small></div><div class="meters" id="meters"></div></div>
+  <div class="dwrap"><canvas id="dcv" title="Mausrad oder waagerecht wischen = Lautstärke, Klick = Mute"></canvas></div>
   <div class="slider"><input type="range" id="slider" min="-60" max="0" step="0.5"><div class="shade" id="shade"></div><div class="limit" id="limit"></div></div>
   <div class="btns"><button id="down">&minus;</button><button class="mute grow" id="mute">Mute</button><button class="play" id="mplay" title="Radio Play/Stopp">&#9654;</button><button id="up">+</button></div>
 </div>
@@ -334,9 +346,15 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 </details>
 
 </div>
+<details class="full card" id="histcard"><summary><h2>Verlauf</h2></summary>
+  <div class="eqtop"><div class="seg" id="hrange"><button data-r="d" class="on">24 Stunden</button><button data-r="w">7 Tage</button></div><span class="src" id="hinfo" style="flex:1;text-align:right"></span></div>
+  <div class="hgrid" id="hcharts"></div>
+  <div class="hint">Das Bedienteil misst alle 10 s und speichert je Minute (24 h) bzw. je 10 Minuten (7 Tage) einen Wert – Speicher und Puffer als Minimum, sonst als Mittelwert. Nach einem Neustart beginnt der Verlauf neu.</div>
+</details>
 </div>
 </main>
-<footer class="credit" id="foot"></footer>
+<footer class="credit"><span id="foot"></span><br>
+Klangbearbeitung: <a href="https://github.com/WeebLabs/DSPi" target="_blank" rel="noopener">DSPi von WeebLabs</a> &nbsp;·&nbsp; Bedienteil: <a href="https://github.com/Lowtec192/DSPI-Display" target="_blank" rel="noopener">DSPI-Display</a></footer>
 <script>
 const $=id=>document.getElementById(id),qa=s=>[...document.querySelectorAll(s)];
 let S=null,C=null,drag=0,touched=0,sleepChoice=0;
@@ -353,14 +371,10 @@ function setRange(k,v){const el=document.querySelector('input[data-k="'+k+'"]');
 function setSel(k,v){const el=document.querySelector('select[data-k="'+k+'"]');if(el&&document.activeElement!==el)el.value=String(v)}
 
 function render(s){
-  S=s;$('dot').classList.toggle('on',s.online);$('app').classList.toggle('off',!s.online);
+  S=s;$('app').classList.toggle('off',!s.online);
   $('apcard').style.display=s.ap?'block':'none';
-  $('pname').textContent='P'+s.preset+'  '+(s.presetName||'');$('src').textContent=s.source;
-  const b=[];if(s.ap)b.push('WLAN-Setup');if(s.night)b.push('Nacht');if(s.tone)b.push('Testton');if(s.radio&&s.radio.on)b.push('Radio');if(s.sleepFading)b.push('blendet aus');else if(s.sleep)b.push('Sleep '+s.sleep+' min');
-  $('badges').textContent=b.join('  ·  ');
   const mn=Math.max(s.min,-60),sl=$('slider');sl.min=mn;
   if(Date.now()-drag>1200){sl.value=s.vol;showVol(s.vol)}
-  $('vol').classList.toggle('muted',s.mute);if(s.mute)$('vol').innerHTML='MUTE';
   $('mute').classList.toggle('on',s.mute);
   const lim=$('limit');if(s.night){lim.style.display='block';lim.style.left='calc('+pct(s.nightLimit,mn)+'% - 1px)'}else lim.style.display='none';
   $('main').classList.toggle('clip',s.clip);
@@ -373,12 +387,10 @@ function render(s){
     else if(!sleepChoice){const o=[...sel.options].map(x=>+x.value).find(v=>v>=s.sleep);sleepChoice=o||120}
     sel.value=String(sleepChoice)}
   if(s.radio)renderRadio(s.radio);
-  meters(s.meters);$('foot').textContent=(s.fw||'DSPi nicht verbunden')+'  ·  CPU '+s.cpu+' %';
+  $('foot').textContent=(s.fw||'DSPi nicht verbunden')+'  ·  CPU '+s.cpu+' %';
   $('hdr').textContent=s.online?('P'+s.preset+(s.presetName?' '+s.presetName:'')+'  ·  '+s.source+'  ·  '+(s.mute?'MUTE':(+s.vol).toFixed(1)+' dB')):(s.ap?'WLAN-Setup':'DSPi nicht verbunden');
 }
-function showVol(v){if(S&&S.mute)return;$('vol').innerHTML=(+v).toFixed(1)+'<small>dB</small>';$('shade').style.width=(100-pct(v,+$('slider').min))+'%'}
-function meters(m){const el=$('meters');if(el.children.length!==m.length){el.innerHTML='';m.forEach((x,i)=>{const d=document.createElement('div');d.className='m'+(i===2?' gap':'');d.title=x.l;d.innerHTML='<i></i><b></b>';el.appendChild(d)})}
-  m.forEach((x,i)=>{const d=el.children[i],f=v=>Math.max(0,Math.min(1,(v+48)/48))*100;d.firstChild.style.height=f(x.db)+'%';const h=d.lastChild;h.style.bottom=f(x.h)+'%';h.style.display=x.h>-47?'block':'none'})}
+function showVol(v){$('shade').style.width=(100-pct(v,+$('slider').min))+'%'}
 
 function renderConfig(c){
   C=c;
@@ -408,7 +420,7 @@ function renderConfig(c){
   // Preset-Slots
   const ss=$('saveslot');if(document.activeElement!==ss){const cur=ss.value;ss.innerHTML=c.slots.map(x=>'<option value="'+x.n+'">P'+x.n+' '+(x.used?(x.name||'belegt'):'frei')+'</option>').join('');ss.value=cur||String(S?S.preset:1)}
   if(c.eqch)eqChannels(c);
-  if(c.layout)lSlots(c);
+  if(c.layout){lSlots(c);liveCheck(c)}
   // Display
   setRange('bright',c.display.bright);setSel('standby',c.display.standby);setRange('standbybright',c.display.standbyBright);setRange('nightlimit',c.display.nightLimit);
   // Netzwerk
@@ -420,7 +432,7 @@ function renderConfig(c){
   if(n.ap&&location.hash!=='#einstellungen')location.hash='einstellungen';
   // Status
   const st=c.status;
-  $('status').innerHTML=kv([['Bedienteil',st.bt||'–'],['DSPi-Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min']]);
+  $('status').innerHTML=kv([['Bedienteil',st.bt||'–'],['DSPi-Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min'],['Letzter Neustart',st.reset||'–']]);
 }
 function kv(rows){return rows.map(r=>'<span>'+r[0]+'</span><span>'+esc(String(r[1]))+'</span>').join('')}
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -563,9 +575,10 @@ function c565(c){const r=(c>>11)&31,g=(c>>5)&63,b=c&31;return'#'+[(r<<3)|(r>>2),
 function h565(h){const r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),b=parseInt(h.slice(5,7),16);return((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3)}
 function lParse(t){const L={name:'Layout',bg:0,el:[]};t.split('\n').forEach(l=>{l=l.replace(/\r$/,'');if(l.startsWith('N|'))L.name=l.slice(2);else if(l.startsWith('G|'))L.bg=parseInt(l.slice(2),16)||0;
   else if(l.startsWith('E|')){const f=l.slice(2).split('|');if(f.length<13)return;const n=f.slice(0,10).map(Number);
-    L.el.push({type:n[0],x:n[1],y:n[2],w:n[3],h:n[4],font:n[5],size:n[6],datum:n[7],cond:n[8],flags:n[9],c1:parseInt(f[10],16),c2:parseInt(f[11],16),text:f.slice(12).join('|')})}});return L}
+    L.el.push({type:n[0],x:n[1],y:n[2],w:n[3],h:n[4],font:n[5],size:n[6],datum:n[7],cond:n[8],flags:n[9],c1:parseInt(f[10],16),c2:parseInt(f[11],16),text:f[12]||'',
+      fx:f.length>=16?(+f[13]||0):0,fxs:f.length>=16?Math.max(1,Math.min(3,+f[14]||1)):1,fxc:f.length>=16?(parseInt(f[15],16)||0):0})}});return L}
 function lSer(L){const hx=v=>(v&0xFFFF).toString(16).toUpperCase().padStart(4,'0'),cl=s=>String(s).replace(/[|\n\r]/g,' ');
-  return 'N|'+cl(L.name).slice(0,23)+'\nG|'+hx(L.bg)+'\n'+L.el.map(e=>['E',e.type,e.x,e.y,e.w,e.h,e.font,e.size,e.datum,e.cond,e.flags,hx(e.c1),hx(e.c2),cl(e.text).slice(0,47)].join('|')).join('\n')+'\n'}
+  return 'N|'+cl(L.name).slice(0,23)+'\nG|'+hx(L.bg)+'\n'+L.el.map(e=>['E',e.type,e.x,e.y,e.w,e.h,e.font,e.size,e.datum,e.cond,e.flags,hx(e.c1),hx(e.c2),cl(e.text).slice(0,47),e.fx||0,e.fxs||1,hx(e.fxc||0)].join('|')).join('\n')+'\n'}
 function lExpand(t){const r=S&&S.radio||{},d=new Date(),p2=n=>String(n).padStart(2,'0');
   const V={pnum:S?S.preset:1,pname:S?S.presetName:'',station:r.on?r.name:'',title:r.on?r.title:'',rstate:r.on?r.state:'aus',input:S?S.source:'',
     source:r.on?(r.err?'Radio  '+r.err:r.state==='spielt'?'Radio  '+r.name:'Radio  '+r.state):(S?S.source:''),
@@ -579,22 +592,59 @@ function lGrad(k,x,w){const g=k.createLinearGradient(x,0,x+w,0);[[0,'#1e5ac8'],[
 function lFont(k,id,size){const f=LF[id]||LF[1];k.font=(f[3]?'700 ':'')+(f[2]*Math.max(1,size))+'px '+(f[4]?'ui-monospace,Menlo,Consolas,monospace':'system-ui,Arial,sans-serif');return f[1]*Math.max(1,size)}
 function lBox(e,w,fh){const hx=e.datum&3,vy=e.datum>>2;return{x:e.x-(hx==1?w/2:hx==2?w:0),y:e.y-(vy==1?fh/2:vy==2?fh:0),w:w,h:fh}}
 function lVisible(e){const on=S&&S.radio&&S.radio.on;return e.cond==1?on:e.cond==2?!on:true}
-function lDraw(){
-  const c=$('lcv');if(!c||!LY)return;if(c.width!==320*SC){c.width=320*SC;c.height=170*SC}
-  const k=c.getContext('2d');k.setTransform(SC,0,0,SC,0,0);k.fillStyle=c565(LY.bg);k.fillRect(0,0,320,170);k.textBaseline='middle';lBoxes=[];
-  LY.el.forEach((e,i)=>{let b=null;const vis=lVisible(e);k.globalAlpha=vis?1:.25;
-    if(e.type==1){let t=lExpand(e.text);if(!t){t=e.text;k.globalAlpha=.35}const fh=lFont(k,e.font,e.size);let col=c565(e.c1);
+// ---- Pegel: alle Kanaele kommen als S.ch=[[Pegel,Spitze],...]; im Browser weich nachgefuehrt (faellt wie am Geraet mit 30 dB/s)
+const MV={};let mvT=0;
+function mvUpdate(){const now=performance.now(),dt=mvT?Math.min(.5,(now-mvT)/1000):0;mvT=now;((S&&S.ch)||[]).forEach((v,i)=>{const p=MV[i];MV[i]=p===undefined?v[0]:Math.max(v[0],p-30*dt)})}
+function mLevel(c){const v=S&&S.ch&&S.ch[c];if(!v)return[-30-c*3,-24];const d=MV[c];return[d===undefined?v[0]:d,v[1]]}
+function mCounts(){const nIn=S&&S.nIn||2,nOut=S&&S.ch&&S.ch.length?S.ch.length-nIn:(S&&S.nOut)||3;return[nIn,nOut]}
+function mDefLabel(o,x){return o?String(x):x==1?'L':x==2?'R':String(x)}
+// Kanalauswahl "i1:L i2:R o1-3 o4:SW" (leer = L/R + aktive Ausgaenge) - wie meterList() am Geraet
+function mList(e){const[nIn,nOut]=mCounts(),t=(e.text||'').trim();
+  if(!t)return S&&S.meters&&S.meters.length?S.meters.map((m,i)=>({c:m.c,l:m.l,o:i>=2})):[{c:0,l:'L',o:0},{c:1,l:'R',o:0}].concat([1,2,3].map(j=>({c:1+j,l:String(j),o:1})));
+  const r=[];t.split(/[\s,;]+/).forEach(tok=>{const m=/^([io])(\d+)(?:-(\d+))?(?::(\S+))?$/i.exec(tok);if(!m)return;const o=m[1].toLowerCase()==='o',a=+m[2],b=m[3]?+m[3]:a;
+    for(let x=a;x<=b;x++){if(x<1||(o?x>nOut:x>nIn))continue;r.push({c:o?nIn+x-1:x-1,o:o,l:m[4]&&a===b?m[4].slice(0,3):mDefLabel(o,x)})}});return r}
+// ---- Kontrast-Effekte wie am Geraet (fxBox / fxText) ----
+function fxBoxW(k,e,x,y,w,h){if(!e.fx||w<=0||h<=0)return;const s=e.fxs||1;k.save();k.fillStyle=c565(e.fxc||0);
+  if(e.fx==1){k.globalAlpha*=150/255;k.fillRect(x+s+1,y+s+1,w,h)}else if(e.fx==2){k.globalAlpha*=110/255;k.fillRect(x-s-1,y-s-1,w+2*s+2,h+2*s+2)}
+  else{k.globalAlpha*=165/255;k.fillRect(x-s-2,y-s-1,w+2*s+4,h+2*s+2)}k.restore()}
+function fxTextW(k,e,t,x,y,col){const s=e.fxs||1;if(e.fx==1){k.fillStyle=c565(e.fxc||0);k.fillText(t,x+s,y+s)}
+  else if(e.fx==2){k.fillStyle=c565(e.fxc||0);for(let dy=-s;dy<=s;dy+=s)for(let dx=-s;dx<=s;dx+=s)if(dx||dy)k.fillText(t,x+dx,y+dy)}k.fillStyle=col;k.fillText(t,x,y)}
+// Umriss einer Grafik (fuer Effekte und Auswahl)
+function lGeom(e){const F1=e.flags&1;switch(e.type){
+  case 3:return{x:e.x,y:e.y,w:Math.max(10,e.w),h:Math.max(8,e.h)+(F1?11:0)};
+  case 4:case 7:return{x:e.x,y:e.y,w:Math.max(1,e.w),h:Math.max(1,e.h)};
+  case 5:{const r=Math.max(1,e.size);return{x:e.x-r,y:e.y-r,w:29*r+1,h:2*r+1}}
+  case 6:{const s=Math.max(4,e.size);return{x:e.x,y:e.y-s/2,w:s,h:s}}
+  case 8:return{x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h),w:Math.abs(e.w)+1,h:Math.abs(e.h)+1};
+  case 9:{const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth&&(w<=0||h<=0)){w=im.naturalWidth;h=im.naturalHeight}return{x:e.x,y:e.y,w:w>0?w:60,h:h>0?h:40}}}return null}
+function lFxGraphic(k,e){if(!e.fx||e.type<3)return;
+  if(e.type==8&&e.fx!=3){const s=e.fxs||1;k.save();k.strokeStyle=c565(e.fxc||0);if(e.fx==1){k.lineWidth=Math.max(1,e.size);k.beginPath();k.moveTo(e.x+s,e.y+s);k.lineTo(e.x+e.w+s,e.y+e.h+s)}
+    else{k.lineWidth=Math.max(1,e.size)+2*s;k.beginPath();k.moveTo(e.x,e.y);k.lineTo(e.x+e.w,e.y+e.h)}k.stroke();k.restore();return}
+  const g=lGeom(e);if(g)fxBoxW(k,e,g.x,g.y,g.w,g.h)}
+// Zeichnet ein Layout wie am Geraet. ed = Designer (Auswahl, unsichtbare Elemente blass, Platzhalter sichtbar)
+function lRender(c,L,ed){
+  if(!c||!L)return[];if(c.width!==320*SC){c.width=320*SC;c.height=170*SC}
+  const k=c.getContext('2d');k.setTransform(SC,0,0,SC,0,0);k.fillStyle=c565(L.bg);k.fillRect(0,0,320,170);k.textBaseline='middle';const boxes=[];
+  L.el.forEach((e,i)=>{let b=null;const vis=lVisible(e);if(!vis&&!ed)return;k.globalAlpha=vis?1:.25;lFxGraphic(k,e);
+    if(e.type==1){let t=lExpand(e.text);if(!t){if(!ed)return;t=e.text;k.globalAlpha=.35}const fh=lFont(k,e.font,e.size);let col=c565(e.c1);
       if((e.flags&4)&&S&&S.radio&&S.radio.on)col=S.radio.err?'#ffa500':'#00bfff';
       const tw=k.measureText(t).width,mq=(e.flags&1)&&e.w>0&&tw>e.w;b=lBox(e,mq?e.w:tw,fh);
+      if(e.fx==3)fxBoxW(k,e,b.x,b.y,b.w,b.h);
       if(e.flags&2){k.fillStyle=c565(e.c2);k.fillRect(b.x-3,b.y-2,b.w+6,b.h+4)}
-      k.save();if(mq){k.beginPath();k.rect(b.x,b.y,b.w,b.h+2);k.clip()}k.fillStyle=col;k.fillText(t,b.x,b.y+fh/2);k.restore();if(mq)b.w=e.w}
+      k.save();if(mq){k.beginPath();k.rect(b.x-3,b.y-3,b.w+6,b.h+6);k.clip();const off=(Date.now()/40)%(tw+40);fxTextW(k,e,t,b.x-off,b.y+fh/2,col);fxTextW(k,e,t,b.x-off+tw+40,b.y+fh/2,col)}
+      else fxTextW(k,e,t,b.x,b.y+fh/2,col);k.restore();if(mq)b.w=e.w}
     else if(e.type==2){const mute=S&&S.mute;let t=mute?'MUTE':(S?(+S.vol).toFixed(1):'-23.5');const fh=mute?lFont(k,2,2*Math.max(1,e.size)):lFont(k,e.font,e.size);
-      const tw=k.measureText(t).width;b=lBox(e,tw,fh);k.fillStyle=c565(mute?e.c2:e.c1);k.fillText(t,b.x,b.y+fh/2);
-      if(!mute&&(e.flags&1)){lFont(k,1,1);k.fillStyle='#d3d3d3';k.fillText('dB',b.x+tw+4,b.y+fh-7);b.w+=28}}
-    else if(e.type==3){const w=Math.max(10,e.w),h=Math.max(8,e.h),m=(S&&S.meters)||[{db:-12},{db:-14}];const n=m.length,bw=Math.max(3,Math.min(12,Math.floor((w-2*(n-1)-4)/n)));
-      let x=e.x+w-(bw*n+2*(n-1)+(n>2?4:0));m.forEach((mm,j)=>{if(j==2)x+=4;k.fillStyle='#181c20';k.fillRect(x,e.y,bw,h);const f=Math.max(0,Math.min(1,(mm.db+48)/48));
-        const g=k.createLinearGradient(0,e.y+h,0,e.y);g.addColorStop(0,'#00fc40');g.addColorStop(.74,'#00fc40');g.addColorStop(.75,'#ffd400');g.addColorStop(.93,'#ffd400');g.addColorStop(.94,'#ff1410');
-        k.fillStyle=g;k.fillRect(x,e.y+h-f*h,bw,f*h);if(e.flags&1){lFont(k,0,1);k.fillStyle=j<2?'#d3d3d3':c565(e.c1);k.textAlign='center';k.fillText(mm.l||'',x+bw/2,e.y+h+7);k.textAlign='left'}x+=bw+2});
+      const tw=k.measureText(t).width,dbw=(!mute&&(e.flags&1))?24:0;b=lBox(e,tw,fh);if(e.fx==3){const bb=lBox(e,tw+dbw,fh);fxBoxW(k,e,bb.x,bb.y,bb.w,bb.h)}
+      fxTextW(k,e,t,b.x,b.y+fh/2,c565(mute?e.c2:e.c1));
+      if(dbw){lFont(k,1,1);k.fillStyle='#d3d3d3';k.fillText('dB',b.x+tw+4,b.y+fh-7);b.w+=28}}
+    else if(e.type==3){const w=Math.max(10,e.w),h=Math.max(8,e.h),ml=mList(e),n=ml.length;let grp=0;for(let j=1;j<n;j++)if(ml[j].o!=ml[j-1].o)grp++;
+      const bw=n?Math.max(3,Math.min(12,Math.floor((w-2*(n-1)-grp*4)/n))):0;let x=e.x+w-(bw*n+2*(n-1)+grp*4);
+      const yOf=db=>e.y+h-Math.max(0,Math.min(1,(db+48)/48))*h,yY=yOf(-12),yR=yOf(-3);
+      ml.forEach((mm,j)=>{if(j&&mm.o!=ml[j-1].o)x+=4;const[lv,hd]=mLevel(mm.c);k.fillStyle='#181c20';k.fillRect(x,e.y,bw,h);const top=yOf(lv),bot=e.y+h;
+        if(top<bot){if(bot>yY){k.fillStyle='#00fc40';k.fillRect(x,Math.max(top,yY),bw,bot-Math.max(top,yY))}if(top<yY){k.fillStyle='#ffd400';k.fillRect(x,Math.max(top,yR),bw,yY-Math.max(top,yR))}
+          if(top<yR){k.fillStyle='#ff1410';k.fillRect(x,top,bw,yR-top)}}
+        if(hd>-47){k.fillStyle=hd>-.1?'#ff1410':'#fff';k.fillRect(x,yOf(hd),bw,2)}
+        if(e.flags&1){lFont(k,0,1);k.fillStyle=mm.o?c565(e.c1):'#d3d3d3';k.textAlign='center';k.fillText(mm.l||'',x+bw/2,e.y+h+7);k.textAlign='left'}x+=bw+2});
       b={x:e.x,y:e.y,w:w,h:h+((e.flags&1)?11:0)}}
     else if(e.type==4){const w=e.w,h=e.h,f=S?Math.max(0,Math.min(1,(Math.max(-60,S.vol)+60)/60)):.6;const r=Math.min(4,h/2);
       k.strokeStyle=c565(e.c2);k.lineWidth=1;k.beginPath();k.roundRect(e.x+.5,e.y+.5,w-1,h-1,r);k.stroke();
@@ -609,15 +659,20 @@ function lDraw(){
     else if(e.type==8){k.strokeStyle=c565(e.c1);k.lineWidth=Math.max(1,e.size);k.beginPath();k.moveTo(e.x,e.y);k.lineTo(e.x+e.w,e.y+e.h);k.stroke();
       b={x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h)-3,w:Math.abs(e.w)||2,h:Math.abs(e.h)+6}}
     else if(e.type==9){const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth){if(w<=0||h<=0){w=im.naturalWidth;h=im.naturalHeight}k.drawImage(im,e.x,e.y,w,h)}
-      else{w=w>0?w:60;h=h>0?h:40;k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,w,h);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.text||'Bild wählen',e.x+3,e.y+8)}b={x:e.x,y:e.y,w:w,h:h}}
-    k.globalAlpha=1;lBoxes[i]=b});
+      else{w=w>0?w:60;h=h>0?h:40;if(ed){k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,w,h);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.text||'Bild wählen',e.x+3,e.y+8)}}b={x:e.x,y:e.y,w:w,h:h}}
+    k.globalAlpha=1;boxes[i]=b});
+  // Clip-Warnung wie am Geraet: roter Rand blinkt
+  if(!ed&&S&&S.clip&&Math.floor(Date.now()/150)%2==0){k.strokeStyle='#ff1410';k.lineWidth=3;k.strokeRect(1.5,1.5,317,167)}
+  return boxes}
+function lDraw(){
+  const c=$('lcv');if(!c||!LY)return;lBoxes=lRender(c,LY,true);const k=c.getContext('2d');
   const sb=lBoxes[lSel];if(sb){k.strokeStyle='#00bfff';k.lineWidth=1/SC*2;k.setLineDash([4/SC*2,3/SC*2]);k.strokeRect(sb.x-1,sb.y-1,sb.w+2,sb.h+2);k.setLineDash([]);
     if(lResizable(LY.el[lSel])){k.fillStyle='#00bfff';k.fillRect(sb.x+sb.w-2,sb.y+sb.h-2,5,5)}}}
 function lResizable(e){return e&&[1,3,4,7,8,9].includes(e.type)}
 function lImg(n){if(!n)return null;if(!lImgCache[n]){const im=new Image();im.onload=()=>lDraw();im.src='/api/img?n='+encodeURIComponent(n);lImgCache[n]=im}return lImgCache[n]}
 // ---- Liste und Eigenschaften ----
 function lList(){const el=$('lelist');el.innerHTML='';LY.el.forEach((e,i)=>{const r=document.createElement('div');r.className='lrow'+(i===lSel?' sel':'');
-  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1?e.text:e.type==9?e.text:'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
+  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1||e.type==9||e.type==3?e.text:'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
   r.onclick=ev=>{const a=ev.target.dataset.a;if(a==='up'&&i>0){[LY.el[i-1],LY.el[i]]=[LY.el[i],LY.el[i-1]];lSel=i-1}else if(a==='dn'&&i<LY.el.length-1){[LY.el[i+1],LY.el[i]]=[LY.el[i],LY.el[i+1]];lSel=i+1}
     else if(a==='cp'){const c=Object.assign({},e,{x:e.x+6,y:e.y+6});LY.el.splice(i+1,0,c);lSel=i+1}else if(a==='rm'){LY.el.splice(i,1);lSel=-1}else lSel=i;lChanged(true)};el.appendChild(r)})}
 function lField(lbl,html){return'<label class="lf"><span>'+lbl+'</span>'+html+'</label>'}
@@ -638,9 +693,10 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==8)h+=lNum('w','Länge X',-320,320)+lNum('h','Länge Y',-170,170)+lNum('size','Stärke',1,12)+lCol('c1','Farbe');
   if(e.type==9)h+=lField('Bild','<select data-p="text">'+['<option value="">– wählen –</option>'].concat(lImgs.map(m=>'<option'+(m.n===e.text?' selected':'')+'>'+esc(m.n)+'</option>')).join('')+'</select>')+lNum('w','Breite (0 = Original)',0,320)+lNum('h','Höhe (0 = Original)',0,240);
   h+=lSelF('cond','Anzeigen',conds)+'</div>';
+  h+='<div class="lpg" style="margin-top:8px">'+lSelF('fx','Kontrast',[[0,'kein'],[1,'Schatten'],[2,'Schein'],[3,'Hinterlegung']])+lNum('fxs','Stärke',1,3)+lCol('fxc','Effektfarbe')+'</div>';
   if(e.type==1)h+=lField('Text','<input type="text" data-p="text" maxlength="47" value="'+esc(e.text)+'" style="width:100%">')+'<div class="chips lchips">'+LPH.map(x=>'<button data-ph="'+x+'">{'+x+'}</button>').join('')+'</div>'+lFlag(1,'Lauftext, wenn breiter als „Breite“')+lFlag(2,'Hintergrund zeichnen')+lFlag(4,'Farbe folgt Radio (cyan / orange bei Fehler)');
   if(e.type==2)h+=lFlag(1,'„dB“ anzeigen');
-  if(e.type==3)h+=lFlag(1,'Beschriftung');
+  if(e.type==3)h+=lFlag(1,'Beschriftung')+lMeterPick(e);
   if(e.type==4)h+=lFlag(1,'Farbverlauf (sonst Farbe)')+lFlag(2,'Nacht-Limit markieren');
   if(e.type==7)h+=lFlag(1,'gefüllt');
   p.innerHTML=h;
@@ -648,7 +704,18 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
     if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}
     if(k==='text')lList();lChanged()}});  // Eigenschaften nicht neu aufbauen, sonst verliert das Textfeld den Cursor
   p.querySelectorAll('[data-f]').forEach(cb=>cb.onchange=()=>{const b=+cb.dataset.f;e.flags=cb.checked?(e.flags|b):(e.flags&~b);lChanged()});
+  p.querySelectorAll('[data-mc],[data-ml]').forEach(x=>x.oninput=x.onchange=()=>{e.text=lMeterSpec(p);const w=p.querySelector('.lmc .w');if(w)w.textContent=e.text.length>47?'Zu viele Beschriftungen – Auswahl wird gekürzt.':'';lList();lChanged()});
   p.querySelectorAll('[data-ph]').forEach(b=>b.onclick=()=>{const t=p.querySelector('[data-p="text"]');e.text=(e.text+'{'+b.dataset.ph+'}').slice(0,47);t.value=e.text;lList();lChanged();t.focus()})}
+// Kanalauswahl der Pegelanzeige: Haekchen + optionale Beschriftung je Kanal
+function lMeterParse(t){const m={};(t||'').trim().split(/[\s,;]+/).forEach(tok=>{const r=/^([io])(\d+)(?:-(\d+))?(?::(\S+))?$/i.exec(tok);if(!r)return;const a=+r[2],b=r[3]?+r[3]:a;
+  for(let x=a;x<=b;x++)m[r[1].toLowerCase()+x]=r[4]&&a===b?r[4].slice(0,3):''});return m}
+function lMeterPick(e){const[nIn,nOut]=mCounts(),sel=lMeterParse(e.text);
+  const row=(k,o,x)=>'<label><input type="checkbox" data-mc="'+k+'"'+(k in sel?' checked':'')+'>'+(o?'A':'E')+x+' <input type="text" data-ml="'+k+'" maxlength="3" placeholder="'+mDefLabel(o,x)+'" value="'+esc(sel[k]||'')+'"></label>';
+  let h='<div class="lmc"><b>Kanäle</b> <small class="src">nichts angehakt = automatisch (L/R + aktive Ausgänge)</small><div class="g">';
+  for(let x=1;x<=nIn;x++)h+=row('i'+x,0,x);h+='</div><div class="g">';for(let x=1;x<=nOut;x++)h+=row('o'+x,1,x);return h+'</div><div class="w"></div></div>'}
+function lMeterSpec(p){const it=[];p.querySelectorAll('[data-mc]').forEach(cb=>{if(!cb.checked)return;const k=cb.dataset.mc,l=p.querySelector('[data-ml="'+k+'"]').value.replace(/[\s,;|:]/g,'').slice(0,3);it.push({t:k[0],n:+k.slice(1),l:l})});
+  const out=[];for(let i=0;i<it.length;i++){const a=it[i];if(a.l){out.push(a.t+a.n+':'+a.l);continue}let j=i;while(j+1<it.length&&!it[j+1].l&&it[j+1].t===a.t&&it[j+1].n===it[j].n+1)j++;
+    out.push(j>i?a.t+a.n+'-'+it[j].n:a.t+a.n);i=j}return out.join(' ')}
 function lSyncProps(){const e=LY.el[lSel];if(!e)return;$('lprops').querySelectorAll('[data-p]').forEach(inp=>{if(inp.type==='number'&&document.activeElement!==inp)inp.value=e[inp.dataset.p]})}
 let lLiveT=0,lLiveH=0;
 function lChanged(full){if(full){lList();lProps()}else lSyncProps();lDraw();if($('llive').checked)lLive()}
@@ -662,18 +729,18 @@ function lSlots(c){const L=c.layout;if(!L)return;$('lnofat').style.display=L.fat
   if(!LY&&$('laycard').open)lLoad(+s.value)}
 function lImgList(){return fetch('/api/imgs').then(r=>r.json()).then(j=>{lImgs=j.imgs||[];const el=$('limgs');el.innerHTML=lImgs.length?'':'<div class="hint" style="margin:0">Noch keine Bilder.</div>';
   lImgs.forEach(m=>{const b=document.createElement('span');b.className='limg';b.innerHTML='<img src="/api/img?n='+encodeURIComponent(m.n)+'"><small>'+esc(m.n)+'<br>'+m.w+'×'+m.h+'</small><button data-a="use" title="als Element einfügen">+</button><button data-a="rm" title="löschen">✕</button>';
-    b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n});lSel=LY.el.length-1;lChanged(true)}
+    b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n,fx:0,fxs:1,fxc:0});lSel=LY.el.length-1;lChanged(true)}
       else if(a==='rm'&&confirm('Bild '+m.n+' löschen?'))fetch('/api/imgdel',{method:'POST',body:new URLSearchParams({n:m.n})}).then(()=>{delete lImgCache[m.n];lImgList()})};el.appendChild(b)});if(lSel>=0)lProps()}).catch(()=>{})}
 const LNEW={1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
   5:{size:4,c1:0x05FF,c2:0xD69A},6:{size:10,c1:0x05FF,c2:0x4208},7:{w:120,h:50,size:6,c1:0x18E3,flags:1},8:{w:300,h:0,size:1,c1:0x4208},9:{w:0,h:0,text:''}};
-$('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:''},LNEW[t]));lSel=LY.el.length-1;lChanged(true)};
+$('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:'',fx:0,fxs:1,fxc:0},LNEW[t]));lSel=LY.el.length-1;lChanged(true)};
 $('lbg').oninput=()=>{if(!LY)return;LY.bg=h565($('lbg').value);lChanged()};
 $('lname').oninput=()=>{if(LY)LY.name=$('lname').value};
 $('lslot').onchange=()=>lLoad(+$('lslot').value);
 $('llive').onchange=()=>{if($('llive').checked)lLive();else lEndLive()};
 $('lsave').onclick=()=>{if(!LY)return;let slot=lSlot;if(!slot){const fr=C&&C.layout?C.layout.slots.find(x=>x.n&&!x.used):null;const a=prompt('In welchem Speicherplatz speichern (1–4)?',fr?fr.n:1);slot=parseInt(a);if(!(slot>=1&&slot<=4))return}
-  LY.name=$('lname').value||('Layout '+slot);if(!lSlot&&LY.name==='Standard'){LY.name='Layout '+slot;$('lname').value=LY.name}fetch('/api/layout/save',{method:'POST',body:new URLSearchParams({slot:slot,l:lSer(LY)})}).then(r=>r.text().then(t=>({ok:r.ok,t}))).then(x=>{lMsg(x.ok?'In Speicherplatz '+slot+' '+x.t+'.':x.t,!x.ok);if(x.ok){lSlot=slot;$('lslot').dataset.k='';loadConfig().then(()=>{$('lslot').value=String(slot)})}})};
-$('lact').onclick=()=>cmd('layout='+lSlot).then(()=>{lMsg('Aktiviert.');$('lslot').dataset.k='';loadConfig()});
+  LY.name=$('lname').value||('Layout '+slot);if(!lSlot&&LY.name==='Standard'){LY.name='Layout '+slot;$('lname').value=LY.name}fetch('/api/layout/save',{method:'POST',body:new URLSearchParams({slot:slot,l:lSer(LY)})}).then(r=>r.text().then(t=>({ok:r.ok,t}))).then(x=>{lMsg(x.ok?'In Speicherplatz '+slot+' '+x.t+'.':x.t,!x.ok);if(x.ok){lSlot=slot;$('lslot').dataset.k='';liveKey='';loadConfig().then(()=>{$('lslot').value=String(slot)})}})};
+$('lact').onclick=()=>cmd('layout='+lSlot).then(()=>{lMsg('Aktiviert.');$('lslot').dataset.k='';liveKey='';loadConfig()});
 $('ldel').onclick=()=>{if(!lSlot){lMsg('Das Standardlayout kann nicht gelöscht werden.',1);return}if(!confirm('Layout '+lSlot+' löschen?'))return;
   fetch('/api/layout/delete',{method:'POST',body:new URLSearchParams({slot:lSlot})}).then(()=>{$('lslot').dataset.k='';loadConfig().then(()=>lLoad(lSlot))})};
 $('lstd').onclick=()=>{fetch('/api/layout?slot=0').then(r=>r.text()).then(t=>{const nm=LY?LY.name:'Layout';LY=lParse(t);LY.name=nm;lSel=-1;lChanged(true);lMsg('Standardelemente übernommen (noch nicht gespeichert).')})};
@@ -717,9 +784,64 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
   fetch('/api/mqtt',{method:'POST',body:b}).then(r=>r.text()).then(()=>{$('mqttmsg').textContent='Gespeichert. Verbindung wird aufgebaut …';setTimeout(loadConfig,2500)}).catch(()=>{$('mqttmsg').textContent='Fehler beim Speichern.'})};
 
 // ---- Abfragen ----
-function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('dot').classList.remove('on');$('hdr').textContent='Bedienteil nicht erreichbar'}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
+function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('hdr').textContent='Bedienteil nicht erreichbar'}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
+// ---- Live-Abbild des Displays (Bedienungsseite) ----
+let LIVE=null,liveKey='',dLast=0;
+function liveCheck(c){const L=c.layout,k=L.active+'|'+JSON.stringify(L.slots);if(k===liveKey)return;liveKey=k;
+  fetch('/api/layout?slot='+L.active).then(r=>r.text()).then(t=>{LIVE=lParse(t)}).catch(()=>{liveKey=''})}
+function dLoop(t){requestAnimationFrame(dLoop);if(document.hidden||t-dLast<33)return;dLast=t;mvUpdate();
+  if(LIVE&&$('tab-bedienung').classList.contains('on'))lRender($('dcv'),LIVE,false)}
+requestAnimationFrame(dLoop);
+function curVol(){return +$('slider').value}
+function setVol(v){if(!S)return;const mn=+$('slider').min,mx=S.max;v=Math.round(Math.max(mn,Math.min(mx,v))*2)/2;if(v===curVol()&&v===S.vol)return;
+  drag=Date.now();$('slider').value=v;showVol(v);S.vol=v;send('vol',v)}
+(function(){const c=$('dcv');let px=null,moved=false,v0=0,acc=0;
+  c.addEventListener('wheel',ev=>{if(!S)return;ev.preventDefault();acc+=ev.deltaY;while(Math.abs(acc)>=50){setVol(curVol()+(acc<0?.5:-.5));acc-=Math.sign(acc)*50}},{passive:false});
+  c.addEventListener('pointerdown',ev=>{px=ev.clientX;moved=false;v0=curVol();try{c.setPointerCapture(ev.pointerId)}catch(e){}});
+  c.addEventListener('pointermove',ev=>{if(px===null)return;const dx=ev.clientX-px;if(Math.abs(dx)>6)moved=true;if(moved)setVol(v0+dx/6)});
+  c.addEventListener('pointerup',()=>{if(px!==null&&!moved)cmd('mute=toggle');px=null});
+  c.addEventListener('pointercancel',()=>{px=null})})();
+
+// ---- Verlauf der Systemwerte ----
+const HCH=[{t:'RAM intern',u:'kB',s:[[0,'frei','#ff7a1a'],[1,'größter Block','#4caf50']],z:1},{t:'PSRAM frei',u:'kB',s:[[2,'frei','#00bfff']],z:1},
+  {t:'WLAN-Signal',u:'dBm',s:[[3,'Signal','#ffb300']]},{t:'Radio-Puffer',u:'%',s:[[4,'Puffer','#b48cff']],min:0,max:100},
+  {t:'DSPi CPU-Last',u:'%',s:[[5,'Kern 0','#ff7a1a'],[6,'Kern 1','#00bfff']],min:0,max:100},{t:'DSPi Temperatur',u:'°C',s:[[7,'Temperatur','#e53935',.1]]},
+  {t:'DSPi USB-Puffer · Clips',u:'%',s:[[8,'Puffer','#4caf50']],min:0,max:100,clips:9}];
+let HD=null,hRange='d',hT=0,hFetched=0;
+function hLoad(){if(!$('histcard').open)return;fetch('/api/history?r='+hRange,{cache:'no-store'}).then(r=>r.json()).then(j=>{HD=j;hFetched=Date.now();hDrawAll()}).catch(()=>{})}
+function hTime(i){const n=HD.d.length;return hFetched-(HD.age+(n-1-i)*HD.step)*1000}
+function hFmtT(t,long){const d=new Date(t),p=x=>String(x).padStart(2,'0');return(long||hRange==='w'?['So','Mo','Di','Mi','Do','Fr','Sa'][d.getDay()]+' '+p(d.getDate())+'.'+p(d.getMonth()+1)+'. ':'')+p(d.getHours())+':'+p(d.getMinutes())}
+function hDrawAll(){const box=$('hcharts');if(!HD)return;if(box.children.length!==HCH.length){box.innerHTML=HCH.map((c,i)=>'<div class="hc"><div class="ht"><span>'+c.t+' ('+c.u+')</span><b id="hv'+i+'"></b></div><canvas data-h="'+i+'"></canvas><div class="tip"></div></div>').join('');
+    qa('#hcharts canvas').forEach(cv=>{const i=+cv.dataset.h;cv.onmousemove=ev=>{const r=cv.getBoundingClientRect();hDraw(i,ev.clientX-r.left)};cv.onmouseleave=()=>hDraw(i,null)})}
+  const up=HD.up,h=Math.floor(up/3600),m=Math.floor(up/60)%60;$('hinfo').textContent='Laufzeit '+h+' h '+String(m).padStart(2,'0')+' min  ·  letzter Neustart: '+(HD.reset||'–');
+  HCH.forEach((c,i)=>hDraw(i,null))}
+function hDraw(i,mx){const cv=document.querySelector('#hcharts canvas[data-h="'+i+'"]');if(!cv||!HD)return;const c=HCH[i],dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  if(cv.width!==Math.round(W*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}const k=cv.getContext('2d');k.setTransform(dpr,0,0,dpr,0,0);k.clearRect(0,0,W,H);
+  const span=(hRange==='w'?7*24:24)*3600e3,t1=hFetched,t0=t1-span,L=36,R=W-4,T=6,B=H-16,xOf=t=>L+(t-t0)/span*(R-L);
+  let lo=Infinity,hi=-Infinity;HD.d.forEach(r=>c.s.forEach(q=>{const v=r[q[0]];if(v!==null){const y=v*(q[3]||1);lo=Math.min(lo,y);hi=Math.max(hi,y)}}));
+  if(c.min!==undefined){lo=c.min;hi=c.max}else if(lo===Infinity){lo=0;hi=1}else{const pad=(hi-lo)*.1||1;lo-=pad;hi+=pad;if(c.z)lo=0}
+  const yOf=v=>B-(v-lo)/(hi-lo)*(B-T);
+  k.font='10px system-ui,sans-serif';k.fillStyle='#8a8f99';k.strokeStyle='#2c3038';k.lineWidth=1;k.textBaseline='middle';
+  const dec=hi-lo<6?1:0;[hi,(hi+lo)/2,lo].forEach((v,n)=>{const y=Math.round(yOf(v))+.5;k.beginPath();k.moveTo(L,y);k.lineTo(R,y);k.stroke();k.textAlign='right';k.textBaseline=n==2?'bottom':n==0?'top':'middle';k.fillText(v.toFixed(dec),L-4,y)});
+  const stepH=hRange==='w'?24:3,d0=new Date(t0);d0.setMinutes(0,0,0);if(hRange==='w')d0.setHours(0);k.textAlign='center';k.textBaseline='top';
+  for(let t=d0.getTime();t<=t1;t+=3600e3){const d=new Date(t);if(t<t0||(hRange==='w'?d.getHours()!==0:d.getHours()%stepH))continue;const x=Math.round(xOf(t))+.5;k.beginPath();k.moveTo(x,T);k.lineTo(x,B);k.stroke();if(x<L+14||x>R-14)continue;
+    k.fillText(hRange==='w'?['So','Mo','Di','Mi','Do','Fr','Sa'][d.getDay()]:String(d.getHours()).padStart(2,'0')+':00',x,B+3)}
+  if(c.clips!==undefined){k.fillStyle='#e53935';HD.d.forEach((r,j)=>{if(r[c.clips]>0){const x=xOf(hTime(j));k.fillRect(x-1,B-6,2,6)}})}
+  c.s.forEach(q=>{k.strokeStyle=q[2];k.lineWidth=1.5;k.beginPath();let pen=false;HD.d.forEach((r,j)=>{const v=r[q[0]];if(v===null){pen=false;return}const x=xOf(hTime(j)),y=yOf(v*(q[3]||1));pen?k.lineTo(x,y):k.moveTo(x,y);pen=true});k.stroke()});
+  const tip=cv.parentNode.querySelector('.tip'),hv=$('hv'+i),n=HD.d.length;
+  const fmtRow=j=>c.s.map(q=>{const v=HD.d[j][q[0]];return q[1]+' '+(v===null?'–':(q[3]?(v*q[3]).toFixed(1):v))}).join('  ·  ')+(c.clips!==undefined&&HD.d[j][c.clips]?'  ·  Clips '+HD.d[j][c.clips]:'');
+  hv.textContent=n?fmtRow(n-1):'';
+  if(mx===null||!n||mx<L){tip.style.display='none';return}
+  const tt=t0+(mx-L)/(R-L)*span;let best=0,bd=Infinity;for(let j=0;j<n;j++){const dd=Math.abs(hTime(j)-tt);if(dd<bd){bd=dd;best=j}}
+  if(bd>HD.step*1500){tip.style.display='none';return}
+  const x=xOf(hTime(best));k.strokeStyle='#e6e6e6';k.lineWidth=1;k.beginPath();k.moveTo(x,T);k.lineTo(x,B);k.stroke();
+  tip.textContent=hFmtT(hTime(best),true)+'  ·  '+fmtRow(best);tip.style.display='block';const tw=tip.offsetWidth;tip.style.left=Math.max(4,Math.min(W-tw+6,x-tw/2+10))+'px'}
+qa('#hrange button').forEach(b=>b.onclick=()=>{hRange=b.dataset.r;qa('#hrange button').forEach(x=>x.classList.toggle('on',x===b));HD=null;hLoad()});
+$('histcard').addEventListener('toggle',()=>{if($('histcard').open)hLoad()});
+setInterval(hLoad,60000);addEventListener('resize',()=>{if(HD)hDrawAll()});
+
 // ---- Hintergrundbild (wie Statusdisplay app.js) ----
 let BG=null,bgSalt='',bgCur='';
 function bgUrl(c){const d=devicePixelRatio||1,w=Math.min(2560,Math.round(innerWidth*d)),h=Math.min(1600,Math.round(innerHeight*d));

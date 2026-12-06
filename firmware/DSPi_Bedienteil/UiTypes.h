@@ -13,6 +13,11 @@ struct EqBand { uint8_t b = 0, t = 0; uint16_t qp = 0; float f = 1000, q = 0.707
 enum EqField : uint8_t { F_BAND, F_TYPE, F_FREQ, F_Q, F_GAIN, F_ON };
 
 struct Meter { uint8_t ch; char label[3]; float lvl, hold; uint32_t holdT; };
+struct MSel { uint8_t ch; bool out; char label[4]; };   // ein Balken einer Pegelanzeige
+// Ringpuffer fuer den Verlauf der Systemwerte (Daten im PSRAM)
+constexpr int HIST_NV = 10;
+struct HistAcc { int32_t sum[HIST_NV]; int16_t mn[HIST_NV]; uint8_t cnt[HIST_NV]; };
+struct HistRing { int16_t* d = nullptr; int cap = 0, n = 0, head = 0; uint16_t step = 60; uint32_t lastPush = 0; };
 
 enum BtnEv { EV_NONE, EV_SHORT, EV_LONG };
 struct Button {

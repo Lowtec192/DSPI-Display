@@ -84,6 +84,11 @@ Für Entwickler: Der Workflow `.github/workflows/firmware.yml` baut bei jedem Pu
 - **Webradio**: MP3/AAC, http/https, .m3u/.pls, bis 16 Sender, eigene Task mit PSRAM-Puffer, Ausgabe per S/PDIF an die DSPi. Der DSPi-Eingang wird beim Start automatisch auf S/PDIF und beim Stopp zurück gestellt. Eigener Radio-Pegel (Standard −2 dB).
 - **Weboberfläche** (`http://dspi-bedienteil.local`) im Stil des [Statusdisplays](https://github.com/Lowtec192/Statusdisplay): Bedienung, Equalizer, Homescreen-Designer, Einstellungen; passt sich an Handy und PC an, optional mit Hintergrundbild (picsum.photos, lädt nur der Browser)
 - **Homescreen-Designer** in der Weboberfläche: Elemente verschieben, Schriften/Farben, eigene Texte mit Platzhaltern, Rechtecke, Linien, PNG-Bilder; 4 Layouts plus Standard; Live-Vorschau am Gerät
+  - Kontrast-Effekt je Element: Schatten, Schein oder Hinterlegung (Farbe, Stärke 1–3) – für Texte und Grafiken vor Hintergrundbildern
+  - Pegelanzeige mit Kanalauswahl und eigener Beschriftung (z. B. `i1:L i2:R o1:HT o2:TT o3:SW`), mehrere Pegelanzeigen pro Layout möglich
+  - feste Elemente am Anfang des Layouts (Bilder, Rechtecke, Linien, feste Texte) liegen in einer eigenen Hintergrundebene, dadurch bleiben die Pegel auch mit Vollbild-Hintergrund flüssig
+- **Live-Abbild des Displays** auf der Bedienungsseite: Mausrad oder waagerecht wischen = Lautstärke, Klick = Mute
+- **Verlauf** (Einstellungen): Speicher, WLAN, Radio-Puffer, DSPi-CPU/Temperatur/USB-Puffer und Clips über 24 h bzw. 7 Tage, dazu der Grund des letzten Neustarts
 - **MQTT** (z. B. ioBroker), Startanimation
 - **Firmware-Update** direkt aus den GitHub-Releases (Einstellungen → Firmware) oder per OTA aus der Arduino IDE
 

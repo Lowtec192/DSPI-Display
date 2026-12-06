@@ -223,6 +223,12 @@ Meter meters[MAX_METERS];
 int numMeters = 0;
 int numChannels = 0;         // aus Laenge der Statusantwort ermittelt
 uint32_t lastMeterPoll = 0;
+// Pegel aller Kanaele (Eingaenge, dann Ausgaenge) - daraus waehlt jede Pegelanzeige ihre Kanaele
+constexpr int MAX_CH = 24;
+struct ChLvl { float lvl = -48.0f, hold = -48.0f; uint32_t holdT = 0; };
+ChLvl chl[MAX_CH];
+uint16_t histClips = 0;      // Clip-Ereignisse fuer den Verlauf
+int numInputs() { int n = numChannels - st.numOutputs; return n < 2 ? 2 : n; }
 
 void buildMeters() {
   numMeters = 0;
@@ -257,15 +263,23 @@ void pollMeters() {
   float dt = prev ? (now - prev) / 1000.0f : 0.04f;
   if (dt > 0.5f) dt = 0.5f;
   prev = now;
-  for (int i = 0; i < numMeters; i++) {
-    Meter& m = meters[i];
-    uint16_t pk = b[m.ch * 2] | (b[m.ch * 2 + 1] << 8);
-    if (pk >= CLIP_LEVEL) clipUntil = now + CLIP_SHOW_MS;
+  for (int c = 0; c < ch && c < MAX_CH; c++) {
+    ChLvl& m = chl[c];
+    uint16_t pk = b[c * 2] | (b[c * 2 + 1] << 8);
     float db = pk ? 20.0f * log10f(pk / 32767.0f) : -120.0f;
     m.lvl = max(db, m.lvl - METER_DECAY_DBS * dt);
     if (m.lvl < METER_FLOOR_DB) m.lvl = METER_FLOOR_DB;
     if (db >= m.hold) { m.hold = db; m.holdT = now; }
     else if (now - m.holdT > PEAK_HOLD_MS) m.hold = max(m.lvl, m.hold - METER_DECAY_DBS * dt);
+  }
+  // Clip-Warnung wie bisher fuer die Kanaele der Standardanzeige (L/R + aktive Ausgaenge)
+  for (int i = 0; i < numMeters; i++) {
+    uint8_t c = meters[i].ch;
+    uint16_t pk = b[c * 2] | (b[c * 2 + 1] << 8);
+    if (pk >= CLIP_LEVEL) {
+      if ((int32_t)(clipUntil - now) <= 0) histClips++;
+      clipUntil = now + CLIP_SHOW_MS;
+    }
   }
   dirty = true;
 }
@@ -784,6 +798,126 @@ void readStatusInfo() {
   if (dspiLink.get(dspi::REQ_GET_BUFFER_STATS, 0, b, 44, &n) == dspi::ST_OK && n >= 8) sinfo.bufPct = b[4 + 3];
   pollMeters();  // aktualisiert CPU-Last
   lastStatusRead = millis();
+}
+
+// ---------------- Verlauf der Systemwerte ---------------------------------
+// Alle 10 s eine Messung, je Minute ein Punkt (24 h), je 10 Minuten ein Punkt (7 Tage). Liegt im PSRAM.
+// Werte: 0 RAM intern frei kB, 1 groesster Block kB, 2 PSRAM frei kB, 3 WLAN dBm, 4 Radio-Puffer %,
+//        5 DSPi CPU0 %, 6 CPU1 %, 7 Temperatur x10, 8 USB-Puffer %, 9 Clip-Ereignisse
+constexpr int16_t HIST_NONE = INT16_MIN;
+constexpr uint8_t HIST_MODE[HIST_NV] = {0, 0, 0, 1, 0, 1, 1, 1, 0, 2};   // 0 Minimum, 1 Mittel, 2 Summe
+HistRing histDay, histWeek;
+HistAcc accMin, accTen;
+uint32_t histLastSample = 0;
+uint8_t histMinutes = 0;
+uint16_t histClipsSeen = 0;
+
+void histAccReset(HistAcc& a) { memset(&a, 0, sizeof a); for (int i = 0; i < HIST_NV; i++) a.mn[i] = INT16_MAX; }
+void histAccAdd(HistAcc& a, const int16_t* v) {
+  for (int i = 0; i < HIST_NV; i++) {
+    if (v[i] == HIST_NONE) continue;
+    a.sum[i] += v[i]; a.cnt[i]++;
+    if (v[i] < a.mn[i]) a.mn[i] = v[i];
+  }
+}
+void histAccOut(const HistAcc& a, int16_t* out) {
+  for (int i = 0; i < HIST_NV; i++) {
+    if (!a.cnt[i]) { out[i] = HIST_MODE[i] == 2 ? 0 : HIST_NONE; continue; }
+    out[i] = HIST_MODE[i] == 0 ? a.mn[i] : HIST_MODE[i] == 1 ? (int16_t)(a.sum[i] / a.cnt[i]) : (int16_t)constrain(a.sum[i], 0, 32767);
+  }
+}
+bool histAlloc(HistRing& r, int cap, uint16_t step) {
+  r.d = (int16_t*)heap_caps_malloc(cap * HIST_NV * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  r.cap = r.d ? cap : 0; r.step = step;
+  return r.d != nullptr;
+}
+void histPush(HistRing& r, const int16_t* v) {
+  if (!r.d) return;
+  memcpy(r.d + r.head * HIST_NV, v, HIST_NV * sizeof(int16_t));
+  r.head = (r.head + 1) % r.cap;
+  if (r.n < r.cap) r.n++;
+  r.lastPush = millis();
+}
+
+void histSample(uint32_t now) {
+  if (!histDay.d) return;
+  if (histLastSample && now - histLastSample < 10000) return;
+  bool first = !histLastSample;
+  histLastSample = now;
+  int16_t v[HIST_NV];
+  for (int i = 0; i < HIST_NV; i++) v[i] = HIST_NONE;
+  v[0] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
+  v[1] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024;
+  v[2] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
+  if (WiFi.status() == WL_CONNECTED) v[3] = WiFi.RSSI();
+  if (radioP.on()) v[4] = radioP.bufferPct();
+  if (st.online && !otaActive) {
+    uint8_t b[44]; uint16_t n = 0;
+    if (dspiLink.get(dspi::SYS_SYSTEM_STATUS, 0, b, 16, &n) == dspi::ST_OK && n >= 14) {
+      int16_t cdeg; memcpy(&cdeg, b + 10, 2);
+      v[5] = b[12]; v[6] = b[13]; v[7] = cdeg / 10;
+      sinfo.tempC = cdeg / 100.0f;
+    }
+    if (dspiLink.get(dspi::SYS_BUFFER_STATS, 0, b, 44, &n) == dspi::ST_OK && n >= 8) v[8] = b[7];
+  }
+  v[9] = histClips - histClipsSeen; histClipsSeen = histClips;
+  histAccAdd(accMin, v);
+  if (first || now - histDay.lastPush >= 60000) {
+    int16_t m[HIST_NV]; histAccOut(accMin, m); histAccReset(accMin);
+    histPush(histDay, m);
+    histAccAdd(accTen, m);
+    if (++histMinutes >= 10) { histMinutes = 0; int16_t t[HIST_NV]; histAccOut(accTen, t); histAccReset(accTen); histPush(histWeek, t); }
+  }
+}
+
+// Grund des letzten Neustarts; geplante Neustarts hinterlegen vorher einen Hinweis (ueberlebt den Neustart)
+RTC_NOINIT_ATTR char rstNote[24];
+RTC_NOINIT_ATTR uint32_t rstMagic;
+char resetText[48] = "";
+void noteRestart(const char* why) { strlcpy(rstNote, why, sizeof rstNote); rstMagic = 0x5EB007; }
+void readResetReason() {
+  const char* r;
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: r = "Einschalten"; break;
+    case ESP_RST_EXT: r = "Reset-Taste"; break;
+    case ESP_RST_SW: r = "Neustart durch Software"; break;
+    case ESP_RST_PANIC: r = "Absturz"; break;
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: r = "Watchdog"; break;
+    case ESP_RST_BROWNOUT: r = "Unterspannung"; break;
+    case ESP_RST_USB: r = "USB"; break;
+    case ESP_RST_DEEPSLEEP: r = "Aufwachen"; break;
+    default: r = "unbekannt"; break;
+  }
+  if (esp_reset_reason() == ESP_RST_SW && rstMagic == 0x5EB007 && rstNote[0]) snprintf(resetText, sizeof resetText, "%s", rstNote);
+  else snprintf(resetText, sizeof resetText, "%s", r);
+  rstMagic = 0;
+  Serial.printf("Letzter Neustart: %s\n", resetText);
+}
+
+// GET /api/history?r=w  -> {"step":60,"age":s,"reset":"..","up":s,"d":[[10 Werte],...]} (aelteste zuerst)
+void sendHistory() {
+  HistRing& r = web.arg("r") == "w" ? histWeek : histDay;
+  web.sendHeader("Cache-Control", "no-store");
+  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  web.send(200, "application/json", "");
+  char b[1200]; int n = 0;
+  char esc[64]; jsonEscape(esc, sizeof esc, resetText);
+  n = snprintf(b, sizeof b, "{\"step\":%u,\"age\":%lu,\"reset\":\"%s\",\"up\":%lu,\"d\":[", r.step,
+               r.n ? (unsigned long)((millis() - r.lastPush) / 1000) : 0UL, esc, (unsigned long)(millis() / 1000));
+  for (int i = 0; i < r.n; i++) {
+    int idx = (r.head - r.n + i + r.cap) % r.cap;
+    const int16_t* v = r.d + idx * HIST_NV;
+    n += snprintf(b + n, sizeof b - n, "%s[", i ? "," : "");
+    for (int k = 0; k < HIST_NV; k++) {
+      if (v[k] == HIST_NONE) n += snprintf(b + n, sizeof b - n, "%snull", k ? "," : "");
+      else n += snprintf(b + n, sizeof b - n, "%s%d", k ? "," : "", v[k]);
+    }
+    n += snprintf(b + n, sizeof b - n, "]");
+    if (n > (int)sizeof b - 120) { web.sendContent(b, n); n = 0; }
+  }
+  n += snprintf(b + n, sizeof b - n, "]}");
+  web.sendContent(b, n);
+  web.sendContent("");
 }
 
 void fmtInfo(const Item& it, char* o, size_t n) {
@@ -1308,9 +1442,11 @@ void sendState() {
     j.str("err", radioP.state() == radio::ERROR ? e : "", false);
     j.add("},");
   }
-  j.add("\"meters\":[");
-  for (int i = 0; i < numMeters; i++)
-    j.add("%s{\"l\":\"%s\",\"db\":%.1f,\"h\":%.1f}", i ? "," : "", meters[i].label, meters[i].lvl, meters[i].hold);
+  // Pegel: alle Kanaele [Pegel, Spitze] (Eingaenge, dann Ausgaenge) und die Standardauswahl der Anzeige
+  j.add("\"nIn\":%d,\"nOut\":%u,\"ch\":[", numChannels ? numInputs() : 2, st.numOutputs);
+  for (int c = 0; c < numChannels && c < MAX_CH; c++) j.add("%s[%.1f,%.1f]", c ? "," : "", chl[c].lvl, chl[c].hold);
+  j.add("],\"meters\":[");
+  for (int i = 0; i < numMeters; i++) j.add("%s{\"c\":%u,\"l\":\"%s\"}", i ? "," : "", meters[i].ch, meters[i].label);
   j.add("]}");
   web.sendHeader("Cache-Control", "no-store");
   web.send(200, "application/json", buf);
@@ -1404,6 +1540,7 @@ void sendConfig() {
   j.add("},\"status\":{");
   j.str("fw", st.fw);
   j.str("bt", FW_VERSION);
+  j.str("reset", resetText);
   j.add("\"temp\":%.1f,\"cpu0\":%u,\"cpu1\":%u,\"rate\":%lu,\"buf\":%d,\"clk\":%lu,\"coreV\":%.2f,\"uptime\":%lu}}",
         isnan(sinfo.tempC) ? 0.0f : sinfo.tempC, st.cpu0, st.cpu1, (unsigned long)sinfo.rate, sinfo.bufPct,
         (unsigned long)(sinfo.clkHz / 1000000), isnan(sinfo.coreV) ? 0.0f : sinfo.coreV, (unsigned long)(millis() / 1000));
@@ -1600,10 +1737,12 @@ void runOnlineUpdate() {
   struct tm t;
   bool tOk = timeValid(&t);
   char title[32]; snprintf(title, sizeof title, "Update auf %s", v.c_str());
+  char note[24]; snprintf(note, sizeof note, "Online-Update %s", v.c_str()); noteRestart(note);
   fwUpd.install(v, tOk,
     [&](int pct) { drawUpdateScreen(title, pct, pct == 0 ? "lade von GitHub ..." : nullptr); },
     [&](const char* e) { drawUpdateScreen("Update fehlgeschlagen", 0, e); delay(3000); });
   // nur bei Fehler kommt die Funktion zurueck
+  rstMagic = 0;
   fwUpd.pendingVer = "";
   otaActive = false;
   dirty = true;
@@ -1784,6 +1923,7 @@ void setupWeb() {
   });
   // ---- Firmware-Update von GitHub ----
   web.on("/api/online", HTTP_GET, []() { markWeb(); sendOnline(); });
+  web.on("/api/history", HTTP_GET, []() { markWeb(); sendHistory(); });
   web.on("/api/online", HTTP_POST, []() {
     markWeb();
     String a = web.arg("action");
@@ -1839,6 +1979,7 @@ void setupOta() {
     spr.pushSprite(0, 0);
   });
   ArduinoOTA.onEnd([]() {
+    noteRestart("OTA-Update");
     spr.fillSprite(BG); spr.setTextDatum(MC_DATUM); spr.setTextFont(4); spr.setTextColor(ACC, BG);
     spr.drawString("Fertig, Neustart", 160, 85); spr.pushSprite(0, 0);
   });
@@ -2004,12 +2145,12 @@ void netSetup() {
 }
 
 void netLoop(uint32_t now) {
-  if (restartAt && (int32_t)(now - restartAt) >= 0) ESP.restart();
+  if (restartAt && (int32_t)(now - restartAt) >= 0) { noteRestart("WLAN-Einstellung"); ESP.restart(); }
 
   if (apMode) {
     web.handleClient();
     // Niemand richtet ein: nach 10 min neu starten und das gespeicherte WLAN erneut versuchen
-    if (ncfg.ssid[0] && now - apStart > 600000UL && WiFi.softAPgetStationNum() == 0) ESP.restart();
+    if (ncfg.ssid[0] && now - apStart > 600000UL && WiFi.softAPgetStationNum() == 0) { noteRestart("Setup-Hotspot unbenutzt"); ESP.restart(); }
     return;
   }
   if (WiFi.status() != WL_CONNECTED) {
@@ -2355,14 +2496,51 @@ void drawVolumeBar(int x0, int y0, int W, int H, int w, bool grad = true, uint16
   }
 }
 
-// Pegelbalken im Bereich x0..x0+w, y0..y0+h
-void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCol = ACC) {
-  if (!numMeters || h < 4) return;
+// Kanalauswahl einer Pegelanzeige: "i1:L i2:R o1-3 o4:SW" (leer = L/R + aktive Ausgaenge)
+int meterList(const char* spec, MSel* out, int max) {
+  int n = 0, nIn = numInputs();
+  while (*spec == ' ') spec++;
+  if (!*spec) {
+    for (int i = 0; i < numMeters && n < max; i++) {
+      out[n].ch = meters[i].ch; out[n].out = i >= 2; strlcpy(out[n].label, meters[i].label, sizeof out[n].label); n++;
+    }
+    return n;
+  }
+  const char* p = spec;
+  while (*p && n < max) {
+    while (*p == ' ' || *p == ',' || *p == ';') p++;
+    char k = tolower(*p);
+    if (k != 'i' && k != 'o') { while (*p && *p != ' ' && *p != ',' && *p != ';') p++; continue; }
+    p++;
+    int a = strtol(p, (char**)&p, 10), b = a;
+    if (*p == '-') { p++; b = strtol(p, (char**)&p, 10); }
+    char lbl[4] = "";
+    if (*p == ':') { p++; int l = 0; while (*p && *p != ' ' && *p != ',' && *p != ';') { if (l < 3) lbl[l++] = *p; p++; } lbl[l] = 0; }
+    for (int x = a; x <= b && x >= 1 && n < max; x++) {
+      bool o = k == 'o';
+      int c = o ? nIn + x - 1 : x - 1;
+      if (o ? (x > st.numOutputs || c >= numChannels) : x > nIn) continue;
+      out[n].ch = c; out[n].out = o;
+      if (lbl[0] && a == b) strlcpy(out[n].label, lbl, sizeof out[n].label);
+      else if (o) snprintf(out[n].label, sizeof out[n].label, "%d", x);
+      else snprintf(out[n].label, sizeof out[n].label, "%s", x == 1 ? "L" : x == 2 ? "R" : String(x).c_str());
+      n++;
+    }
+  }
+  return n;
+}
+
+// Pegelbalken im Bereich x0..x0+w, y0..y0+h (Kanaele aus spec, siehe meterList)
+void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCol = ACC, const char* spec = "") {
+  MSel sel[MAX_CH];
+  int nm = meterList(spec, sel, MAX_CH);
+  if (!nm || h < 4) return;
   const int gap = 2, groupGap = 6;
-  int nOut = numMeters - 2;
-  int avail = w - gap * (numMeters - 1) - (nOut > 0 ? groupGap - gap : 0);
-  int bw = constrain(avail / numMeters, 3, 12);
-  int total = bw * numMeters + gap * (numMeters - 1) + (nOut > 0 ? groupGap - gap : 0);
+  int groups = 0;
+  for (int i = 1; i < nm; i++) if (sel[i].out != sel[i - 1].out) groups++;
+  int avail = w - gap * (nm - 1) - groups * (groupGap - gap);
+  int bw = constrain(avail / nm, 3, 12);
+  int total = bw * nm + gap * (nm - 1) + groups * (groupGap - gap);
   int x = x0 + (w - total);  // rechtsbuendig
   auto yOf = [&](float db) {
     float f = (constrain(db, METER_FLOOR_DB, 0.0f) - METER_FLOOR_DB) / -METER_FLOOR_DB;
@@ -2371,9 +2549,9 @@ void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCo
   int yYel = yOf(-12), yRed = yOf(-3);
   spr.setTextFont(1); spr.setTextSize(1);
   spr.setTextDatum(TC_DATUM);
-  for (int i = 0; i < numMeters; i++) {
-    if (i == 2) x += groupGap - gap;
-    const Meter& m = meters[i];
+  for (int i = 0; i < nm; i++) {
+    if (i && sel[i].out != sel[i - 1].out) x += groupGap - gap;
+    const ChLvl& m = chl[sel[i].ch < MAX_CH ? sel[i].ch : 0];
     spr.fillRect(x, y0, bw, h, PANEL);
     int yl = yOf(m.lvl);
     if (yl < y0 + h) {
@@ -2388,8 +2566,8 @@ void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCo
       spr.fillRect(x, yh, bw, 2, m.hold > -0.1f ? M_RED : TFT_WHITE);
     }
     if (labels) {
-      spr.setTextColor(i < 2 ? TFT_LIGHTGREY : outCol);   // ohne Hintergrund (eigene Layout-Farben)
-      spr.drawString(m.label, x + bw / 2, y0 + h + 3);
+      spr.setTextColor(sel[i].out ? outCol : TFT_LIGHTGREY);   // ohne Hintergrund (eigene Layout-Farben)
+      spr.drawString(sel[i].label, x + bw / 2, y0 + h + 3);
     }
     x += bw + gap;
   }
@@ -2575,8 +2753,12 @@ void layExpand(const char* in, char* out, size_t n) {
 constexpr uint16_t IMG_KEY = 0x0821;   // Schluesselfarbe fuer transparente Bereiche
 struct ImgCache { char name[40] = ""; int16_t w = 0, h = 0; LGFX_Sprite* spr = nullptr; bool failed = false; };
 ImgCache imgCache[6];
+LGFX_Sprite layBg(&tft);           // Hintergrundebene (siehe layBackground)
+bool layBgReady = false;
+uint32_t layBgHash = 0, imgGen = 0;
 
 void imgCacheClear() {
+  imgGen++;   // Hintergrundebene neu zeichnen
   for (auto& c : imgCache) { if (c.spr) { c.spr->deleteSprite(); delete c.spr; } c = ImgCache(); }
 }
 
@@ -2616,6 +2798,36 @@ LGFX_Sprite* imgGet(const char* name, int w, int h) {
   return c.spr;
 }
 
+// ---- Kontrast-Effekte: Schatten / Schein / Hinterlegung ----
+constexpr uint8_t FX_A_SHADOW = 150, FX_A_GLOW = 110, FX_A_BACK = 165;   // Deckkraft 0..255
+// Kasten-Effekt (Grafiken; bei Texten nur die Hinterlegung)
+void fxBox(const lay::El& e, int x, int y, int w, int h) {
+  if (!e.fx || w <= 0 || h <= 0) return;
+  int s = e.fxs;
+  if (e.fx == lay::FX_SHADOW) spr.fillRectAlpha(x + s + 1, y + s + 1, w, h, FX_A_SHADOW, e.fxc);
+  else if (e.fx == lay::FX_GLOW) spr.fillRectAlpha(x - s - 1, y - s - 1, w + 2 * s + 2, h + 2 * s + 2, FX_A_GLOW, e.fxc);
+  else spr.fillRectAlpha(x - s - 2, y - s - 1, w + 2 * s + 4, h + 2 * s + 2, FX_A_BACK, e.fxc);
+}
+// Text mit Schatten (versetzt) bzw. Schein (rundum), danach der Text selbst; Datum wie gesetzt
+void fxText(const lay::El& e, const char* t, int x, int y, uint16_t col) {
+  int s = e.fxs;
+  if (e.fx == lay::FX_SHADOW) { spr.setTextColor(e.fxc); spr.drawString(t, x + s, y + s); }
+  else if (e.fx == lay::FX_GLOW) {
+    spr.setTextColor(e.fxc);
+    for (int dy = -s; dy <= s; dy += s)
+      for (int dx = -s; dx <= s; dx += s)
+        if (dx || dy) spr.drawString(t, x + dx, y + dy);
+  }
+  spr.setTextColor(col);
+  spr.drawString(t, x, y);
+}
+// Linke obere Ecke eines Textes aus Ankerpunkt und Ausrichtung
+void textBox(uint8_t datum, int x, int y, int tw, int fh, int& bx, int& by) {
+  int hx = datum & 3, vy = datum >> 2;
+  bx = x - (hx == 1 ? tw / 2 : hx == 2 ? tw : 0);
+  by = y - (vy == 1 ? fh / 2 : vy == 2 ? fh : 0);
+}
+
 // ---- Elemente zeichnen ----
 void layText(const lay::El& e) {
   char t[160]; layExpand(e.text, t, sizeof t);
@@ -2630,18 +2842,18 @@ void layText(const lay::El& e) {
   int bw = marq ? e.w : tw;
   int bx = e.x - (hx == 1 ? bw / 2 : hx == 2 ? bw : 0);
   int by = e.y - (vy == 1 ? fh / 2 : vy == 2 ? fh : 0);
+  if (e.fx == lay::FX_BACKDROP) fxBox(e, bx, by, bw, fh);
   if (e.flags & lay::F2) spr.fillRect(bx - 3, by - 2, bw + 6, fh + 4, e.c2);
-  spr.setTextColor(col);
   spr.setTextDatum(TL_DATUM);
   if (marq) {
     const int gap = 40;
     int off = (millis() / 40) % (tw + gap);
-    spr.setClipRect(bx, by, bw, fh + 2);
-    spr.drawString(t, bx - off, by);
-    spr.drawString(t, bx - off + tw + gap, by);
+    spr.setClipRect(bx - 3, by - 3, bw + 6, fh + 6);
+    fxText(e, t, bx - off, by, col);
+    fxText(e, t, bx - off + tw + gap, by, col);
     spr.clearClipRect();
   } else {
-    spr.drawString(t, bx, by);
+    fxText(e, t, bx, by, col);
   }
 }
 
@@ -2651,16 +2863,16 @@ void layVolume(const lay::El& e) {
   spr.setTextDatum(e.datum);
   if (st.mute || shown <= -128.0f) {
     spr.setFont(&fonts::Font4); spr.setTextSize(2 * max(1, (int)e.size));
-    spr.setTextColor(e.c2);
-    spr.drawString("MUTE", e.x, e.y);
+    if (e.fx == lay::FX_BACKDROP) { int bx, by, tw = spr.textWidth("MUTE"), fh = spr.fontHeight(); textBox(e.datum, e.x, e.y, tw, fh, bx, by); fxBox(e, bx, by, tw, fh); }
+    fxText(e, "MUTE", e.x, e.y, e.c2);
     return;
   }
   const lgfx::IFont* f = layFont(e.font);
   spr.setFont(f); spr.setTextSize(max(1, (int)e.size));
-  spr.setTextColor(e.c1);
   char v[12]; snprintf(v, sizeof v, "%.1f", shown);
   int tw = spr.textWidth(v), fh = spr.fontHeight();
-  spr.drawString(v, e.x, e.y);
+  if (e.fx == lay::FX_BACKDROP) { int bx, by; textBox(e.datum, e.x, e.y, tw + ((e.flags & lay::F1) ? 24 : 0), fh, bx, by); fxBox(e, bx, by, tw + ((e.flags & lay::F1) ? 24 : 0), fh); }
+  fxText(e, v, e.x, e.y, e.c1);
   if (e.flags & lay::F1) {
     int hx = e.datum & 3, vy = e.datum >> 2;
     int right = e.x + (hx == 0 ? tw : hx == 1 ? tw / 2 : 0);
@@ -2678,15 +2890,46 @@ bool layVisible(const lay::El& e) {
   return true;
 }
 
-void drawLayout(const lay::Layout& L) {
-  for (int i = 0; i < L.n; i++) {
+// Umriss einer Grafik fuer den Kontrast-Effekt; false = keiner
+bool elBox(const lay::El& e, int& x, int& y, int& w, int& h) {
+  switch (e.type) {
+    case lay::T_METERS: x = e.x; y = e.y; w = max(10, (int)e.w); h = max(8, (int)e.h) + ((e.flags & lay::F1) ? 11 : 0); return true;
+    case lay::T_VOLBAR: case lay::T_RECT: x = e.x; y = e.y; w = e.w; h = e.h; return true;
+    case lay::T_DOTS: { int r = max(1, (int)e.size); x = e.x - r; y = e.y - r; w = 27 * r + 2 * r + 1; h = 2 * r + 1; return true; }
+    case lay::T_RADIOICON: { int sz = max(4, (int)e.size); x = e.x; y = e.y - sz / 2; w = sz; h = sz; return true; }
+    case lay::T_IMAGE: { LGFX_Sprite* im = imgGet(e.text, e.w, e.h); if (!im) return false; x = e.x; y = e.y; w = im->width(); h = im->height(); return true; }
+    default: return false;
+  }
+}
+
+void elFx(const lay::El& e) {
+  if (!e.fx || e.type == lay::T_TEXT || e.type == lay::T_VOLUME) return;
+  if (e.type == lay::T_LINE && e.fx != lay::FX_BACKDROP) {
+    int s = e.fxs;
+    if (e.fx == lay::FX_SHADOW) {
+      if (e.size > 1) spr.drawWideLine(e.x + s, e.y + s, e.x + e.w + s, e.y + e.h + s, e.size / 2.0f, e.fxc);
+      else spr.drawLine(e.x + s, e.y + s, e.x + e.w + s, e.y + e.h + s, e.fxc);
+    } else {
+      spr.drawWideLine(e.x, e.y, e.x + e.w, e.y + e.h, max(1, (int)e.size) / 2.0f + s, e.fxc);
+    }
+    return;
+  }
+  int x, y, w, h;
+  if (e.type == lay::T_LINE) { x = min(e.x, (int16_t)(e.x + e.w)); y = min(e.y, (int16_t)(e.y + e.h)); w = abs(e.w) + 1; h = abs(e.h) + 1; fxBox(e, x, y, w, h); return; }
+  if (elBox(e, x, y, w, h)) fxBox(e, x, y, w, h);
+}
+
+void drawLayout(const lay::Layout& L, int from = 0, int to = -1) {
+  if (to < 0 || to > L.n) to = L.n;
+  for (int i = from; i < to; i++) {
     const lay::El& e = L.el[i];
     if (!layVisible(e)) continue;
     spr.setTextSize(1);   // jedes Element startet mit normaler Schriftgroesse (z. B. nach "MUTE" in doppelter Groesse)
+    elFx(e);
     switch (e.type) {
       case lay::T_TEXT: layText(e); break;
       case lay::T_VOLUME: layVolume(e); break;
-      case lay::T_METERS: drawMeters(e.x, e.y, max(10, (int)e.w), max(8, (int)e.h), e.flags & lay::F1, e.c1); break;
+      case lay::T_METERS: drawMeters(e.x, e.y, max(10, (int)e.w), max(8, (int)e.h), e.flags & lay::F1, e.c1, e.text); break;
       case lay::T_VOLBAR: {
         float shown = isnan(volTarget) ? st.volume : volTarget;
         if (!isfinite(shown)) shown = VOL_MIN;
@@ -2725,6 +2968,56 @@ void drawLayout(const lay::Layout& L) {
   }
 }
 
+// ---- Hintergrundebene ----
+// Feste Elemente am Anfang des Layouts (Bilder, Rechtecke, Linien, Texte ohne Platzhalter) werden nur
+// einmal in eine eigene Ebene gezeichnet und danach je Bild am Stueck kopiert. Ohne das kostet z. B. ein
+// bildschirmfuellendes Bild mit Transparenz bei jedem Pegel-Update die volle Zeichenzeit.
+
+bool layStatic(const lay::El& e) {
+  switch (e.type) {
+    case lay::T_RECT: case lay::T_LINE: case lay::T_IMAGE: return true;
+    case lay::T_TEXT: return !strchr(e.text, '{') && !(e.flags & (lay::F1 | lay::F3));
+    default: return false;
+  }
+}
+
+uint32_t layHash(const lay::Layout& L, int n) {
+  uint32_t h = 2166136261u;
+  auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFF; h *= 16777619u; } };
+  mix(L.bg); mix(n); mix(imgGen); mix(radioP.on());
+  for (int i = 0; i < n; i++) {
+    const lay::El& e = L.el[i];
+    mix(e.type | (e.font << 8) | (e.size << 16) | (e.datum << 24));
+    mix(e.cond | (e.flags << 8) | (e.fx << 16) | (e.fxs << 24));
+    mix((uint16_t)e.x | ((uint32_t)(uint16_t)e.y << 16)); mix((uint16_t)e.w | ((uint32_t)(uint16_t)e.h << 16));
+    mix(e.c1 | ((uint32_t)e.c2 << 16)); mix(e.fxc);
+    for (const char* p = e.text; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+  }
+  return h;
+}
+
+// Zeichnet den Hintergrund in spr; Rueckgabe = Anzahl der schon gezeichneten Elemente
+int layBackground(const lay::Layout& L) {
+  int ns = 0;
+  while (ns < L.n && layStatic(L.el[ns])) ns++;
+  if (!ns) { spr.fillSprite(L.bg); return 0; }
+  if (!layBg.getBuffer()) {
+    layBg.setPsram(true); layBg.setColorDepth(16);
+    if (!layBg.createSprite(320, 170)) { spr.fillSprite(L.bg); return 0; }
+  }
+  const size_t bytes = 320 * 170 * 2;
+  uint32_t h = layHash(L, ns);
+  if (!layBgReady || h != layBgHash) {
+    spr.fillSprite(L.bg);
+    drawLayout(L, 0, ns);
+    memcpy(layBg.getBuffer(), spr.getBuffer(), bytes);
+    layBgHash = h; layBgReady = true;
+  } else {
+    memcpy(spr.getBuffer(), layBg.getBuffer(), bytes);
+  }
+  return ns;
+}
+
 void drawMain() {
   if (!st.online) {
     spr.fillSprite(BG);
@@ -2750,8 +3043,8 @@ void drawMain() {
   }
 
   const lay::Layout& L = layCurrent();
-  spr.fillSprite(L.bg);
-  drawLayout(L);
+  int ns = layBackground(L);    // feste Elemente am Anfang kommen aus der Hintergrundebene
+  drawLayout(L, ns);
   spr.setTextSize(1);
 
   // Clip-Warnung: roter Rand blinkt
@@ -2920,6 +3213,9 @@ void setup() {
   loadSettings();
   loadUiCfg();
   fwUpd.load();
+  readResetReason();
+  histAlloc(histDay, 1440, 60); histAlloc(histWeek, 1008, 600);
+  histAccReset(accMin); histAccReset(accTen);
   Serial.printf("DSPi-Bedienteil Firmware %s\n", FW_VERSION);
 
   tft.init();
@@ -2949,6 +3245,7 @@ void loop() {
 
   netLoop(now);
   if (otaActive) return;
+  histSample(now);                 // Verlauf auch im Standby und ohne DSPi
   // millis() statt now: lastWebPoll wird in netLoop() gesetzt und kann daher juenger als now sein
   if (tt.running && toneFromWeb && (int32_t)(millis() - lastWebPoll) > 10000) { stopTone(); toneFromWeb = false; dirty = true; }
   if (!tt.running) toneFromWeb = false;
