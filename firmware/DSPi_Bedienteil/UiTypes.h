@@ -7,7 +7,7 @@
 enum Screen { SCR_MAIN, SCR_MENU, SCR_EQ };
 
 // Ein EQ-Band der DSPi (Typ 0 = aus, 1..10 parametrisch, 32..63 Frequenzweiche)
-struct EqBand { uint8_t b = 0, t = 0; float f = 1000, q = 0.707f, g = 0; bool byp = false; };
+struct EqBand { uint8_t b = 0, t = 0; uint16_t qp = 0; float f = 1000, q = 0.707f, g = 0; bool byp = false; };
 
 // Bearbeitungsfeld am EQ-Bildschirm
 enum EqField : uint8_t { F_BAND, F_TYPE, F_FREQ, F_Q, F_GAIN, F_ON };
@@ -42,7 +42,7 @@ typedef void (*FmtFn)(const Item&, char*, size_t);
 struct Item {
   char name[24];
   Kind kind;
-  uint8_t getReq, setReq;   // DSPi-Befehle (0 = keiner)
+  uint16_t getReq, setReq;  // DSPi-Befehle (page << 8 | cmd, 0 = keiner)
   uint16_t wVal;            // z. B. Ausgangsnummer
   float mn, mx, step;
   const char* unit;

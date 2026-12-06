@@ -75,10 +75,10 @@ constexpr uint32_t SLEEP_FADE_MS = 20000;  // Ausblenden am Ende des Sleep-Timer
 constexpr float SLEEP_FADE_DB = 40.0f;
 
 #if USE_MASTER_VOLUME
-constexpr uint8_t REQ_SET_VOL = dspi::REQ_SET_MASTER_VOLUME, REQ_GET_VOL = dspi::REQ_GET_MASTER_VOLUME;
+constexpr dspi::Cmd REQ_SET_VOL = dspi::REQ_SET_MASTER_VOLUME, REQ_GET_VOL = dspi::REQ_GET_MASTER_VOLUME;
 constexpr float VOL_MIN = -127.0f;
 #else
-constexpr uint8_t REQ_SET_VOL = dspi::REQ_SET_USER_VOLUME, REQ_GET_VOL = dspi::REQ_GET_USER_VOLUME;
+constexpr dspi::Cmd REQ_SET_VOL = dspi::REQ_SET_USER_VOLUME, REQ_GET_VOL = dspi::REQ_GET_USER_VOLUME;
 constexpr float VOL_MIN = -60.0f;
 #endif
 constexpr float VOL_MAX = 0.0f;
@@ -116,6 +116,7 @@ struct State {
   char presetName[33] = "";
   char presetNames[10][17] = {};  // Kurznamen aller Slots (fuer Web/MQTT)
   char fw[20] = "";
+  uint8_t platform = 0;      // 0 = RP2040, 1 = RP2350
   uint8_t numOutputs = 0;    // aus GET_PLATFORM
   uint16_t outEnabled = 0;   // Bitmaske aktiver Ausgaenge
   char source[40] = "";      // z. B. "USB  24 bit  48 kHz"
@@ -241,7 +242,7 @@ void pollMeters() {
   uint8_t b[64]; uint16_t n = 0;
   uint32_t now = millis();
   lastMeterPoll = now;
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 9, b, sizeof b, &n) != dspi::ST_OK) return;
+  if (dspiLink.get(dspi::MEAS_LEVELS, 0, b, sizeof b, &n) != dspi::ST_OK) return;
   // Layout: peaks[N] (u16 LE, Q15) | cpu0 | cpu1 | clip_flags (u32) | aktive Eingaenge
   int ch = (n >= 7) ? (n - 7) / 2 : 0;
   if (ch < 2) return;
@@ -342,7 +343,7 @@ void pollSource() {
   st.srcIdx = src;
   const char* name = src < 7 ? names[src] : "?";
   uint32_t rate = 0;
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&rate, b, 4);
+  if (dspiLink.get(dspi::SYS_SYSTEM_STATUS, 0, b, 16, &n) == dspi::ST_OK && n >= 8) memcpy(&rate, b + 4, 4);
   char rs[12];
   if (rate % 1000 == 0) snprintf(rs, sizeof rs, "%lu kHz", (unsigned long)(rate / 1000));
   else snprintf(rs, sizeof rs, "%.1f kHz", rate / 1000.0f);
@@ -350,7 +351,7 @@ void pollSource() {
   char s[sizeof st.source];
   if (src == 0) {
     uint32_t alt = 0;
-    if (dspiLink.get(dspi::REQ_GET_STATUS, 11, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&alt, b, 4);
+    if (dspiLink.get(dspi::SYS_USB_AUDIO_STATUS, 0, b, 16, &n) == dspi::ST_OK && n >= 13) alt = b[12];
     if (alt == 0) snprintf(s, sizeof s, "USB  kein Stream");
     else if (alt <= 2) snprintf(s, sizeof s, "USB  %d bit  %s", alt == 2 ? 24 : 16, rs);
     else snprintf(s, sizeof s, "USB  %d ch  16 bit  %s", (int)(alt - 1) * 2, rs);
@@ -364,11 +365,19 @@ void pollSource() {
   if (strcmp(s, st.source)) { strcpy(st.source, s); dirty = true; }
 }
 
+// Erst das Protokoll pruefen (SYS.PROTOCOL_INFO). Firmware 1.1.6 und aelter versteht die
+// Befehlsseiten nicht und wuerde andere, alte Befehle ausfuehren -> dann gar nichts senden.
 bool connectDspi() {
-  uint8_t p[4]; uint16_t n = 0;
-  if (dspiLink.get(dspi::REQ_GET_PLATFORM, 0, p, 4, &n) != dspi::ST_OK || n < 4) return false;
-  snprintf(st.fw, sizeof st.fw, "%s v%u.%u.%u", p[0] ? "RP2350" : "RP2040",
-           p[1], p[2] >> 4, p[2] & 0x0F);
+  if (!dspiLink.probe()) {
+    if (dspiLink.proto == dspi::PROTO_LEGACY) Serial.println("DSPi: Firmware zu alt (1.1.6?) - bitte 1.1.7 flashen");
+    else if (dspiLink.proto == dspi::PROTO_INCOMPATIBLE) Serial.printf("DSPi: unbekannte Protokollversion %u.%u\n", dspiLink.protoMajor, dspiLink.protoMinor);
+    return false;
+  }
+  uint8_t p[7]; uint16_t n = 0;
+  if (dspiLink.get(dspi::SYS_PLATFORM, 0, p, 7, &n) != dspi::ST_OK || n < 7) return false;
+  st.platform = p[0];
+  if (p[6]) snprintf(st.fw, sizeof st.fw, "%s v%u.%u.%u-b%u", p[0] ? "RP2350" : "RP2040", p[1], p[4], p[5], p[6]);
+  else      snprintf(st.fw, sizeof st.fw, "%s v%u.%u.%u", p[0] ? "RP2350" : "RP2040", p[1], p[4], p[5]);
   st.numOutputs = p[3];
   readPresetInfo();
   readOutputs();
@@ -379,7 +388,11 @@ bool connectDspi() {
 // Zyklischer Abgleich, damit Aenderungen ueber PC/Console auch angezeigt werden.
 void pollState() {
   float v; uint8_t m;
-  if (dspiLink.getFloat(REQ_GET_VOL, &v) != dspi::ST_OK) { st.online = false; dirty = true; return; }
+  int r = dspiLink.getFloat(REQ_GET_VOL, &v);
+  if (r != dspi::ST_OK) {
+    if (r < dspi::VC_ERR_UNKNOWN) { st.online = false; dirty = true; }  // Ablehnungen (>= 0x10) sind kein Verbindungsverlust
+    return;
+  }
   if (!isfinite(v)) {   // DSPi meldet ungueltige Lautstaerke (z. B. frueher per MQTT gesetzt) -> reparieren
     Serial.println("DSPi meldet ungueltige Lautstaerke, setze -40 dB");
     v = -40.0f; sendVolume(v);
@@ -432,8 +445,7 @@ void softMute(bool on) {
 
 void loadPreset(uint8_t s) {
   if (s > 9) return;
-  uint8_t res;
-  if (dspiLink.getU8(dspi::REQ_PRESET_LOAD, s, &res) == dspi::ST_OK && res == 0) {
+  if (dspiLink.action(dspi::STORE_PRESET_LOAD, s) == dspi::ST_OK) {
     delay(150);  // Laden laeuft verzoegert in der DSPi-Hauptschleife
     readPresetInfo();
     readOutputs();
@@ -453,7 +465,7 @@ void stepPreset(int dir) {
   if (s != st.preset) loadPreset(s);
 }
 
-void setDspiFlag(uint8_t setReq, bool on) {
+void setDspiFlag(dspi::Cmd setReq, bool on) {
   uint8_t u = on;
   dspiLink.set(setReq, 0, &u, 1);
   if (setReq == dspi::REQ_SET_LOUDNESS) st.loudness = on;
@@ -658,21 +670,19 @@ int sendToneConfig() {
 }
 
 void stopTone() {
-  uint8_t ack;
-  dspiLink.getU8(dspi::REQ_SIGGEN_CONTROL, 0, &ack);
+  dspiLink.action(dspi::MEAS_SIGGEN_STOP);
   tt.running = false;
 }
 
 // Startet den Generator und prueft danach, ob er wirklich laeuft.
 // Bei Problemen steht der Grund in toneErr (Web-Oberflaeche) und im seriellen Monitor.
 bool startTone() {
-  uint8_t ack = 0;
   toneErr[0] = 0;
   uint16_t mask = ttChanOut[tt.chan] == 0xFF ? st.outEnabled : (1u << ttChanOut[tt.chan]);
   int r = sendToneConfig();
   if (r != dspi::ST_OK) {
     snprintf(toneErr, sizeof toneErr, "Konfiguration abgelehnt (Code %d, Kanalmaske 0x%03X)", r, mask);
-  } else if ((r = dspiLink.getU8(dspi::REQ_SIGGEN_CONTROL, 1, &ack)) != dspi::ST_OK) {
+  } else if ((r = dspiLink.action(dspi::MEAS_SIGGEN_START)) != dspi::ST_OK) {
     snprintf(toneErr, sizeof toneErr, "Start abgelehnt (Code %d)", r);
   } else {
     delay(150);  // kurz warten, dann nachsehen, ob er laeuft
@@ -710,16 +720,16 @@ void fmtPresetSlot(const Item& it, char* o, size_t n) {
   snprintf(o, n, "P%d %s", s + 1, (st.presetMask & (1u << s)) ? "belegt" : "frei");
 }
 bool savePreset(uint8_t s) {
-  uint8_t res = 0xFF;
+  int res;
   char t[40];
   bool ok = false;
-  if (dspiLink.getU8(dspi::REQ_PRESET_SAVE, s, &res) == dspi::ST_OK && res == 0) {
+  if ((res = dspiLink.action(dspi::STORE_PRESET_SAVE, s)) == dspi::ST_OK) {
     delay(150);  // Flash-Schreiben laeuft verzoegert in der DSPi
     readPresetInfo();
     snprintf(t, sizeof t, "In P%d gespeichert", s + 1);
     ok = true;
   } else {
-    snprintf(t, sizeof t, "Speichern fehlgeschlagen (%u)", res);
+    snprintf(t, sizeof t, "Speichern fehlgeschlagen (0x%02X)", res);
   }
   showToast(t);
   return ok;
@@ -753,12 +763,13 @@ struct StatusInfo { float tempC = NAN, coreV = NAN; uint32_t rate = 0, clkHz = 0
 
 void readStatusInfo() {
   uint8_t b[44]; uint16_t n = 0; uint32_t u;
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 16, b, 4, &n) == dspi::ST_OK && n == 4) {
-    int16_t cdeg; memcpy(&cdeg, b, 2); sinfo.tempC = cdeg / 100.0f;
+  // SYS.SYSTEM_STATUS: u32 clk_sys | u32 Rate | u16 Kernspannung mV | i16 Temperatur c°C | cpu0 | cpu1
+  if (dspiLink.get(dspi::SYS_SYSTEM_STATUS, 0, b, 16, &n) == dspi::ST_OK && n >= 12) {
+    memcpy(&u, b, 4); sinfo.clkHz = u;
+    memcpy(&u, b + 4, 4); sinfo.rate = u;
+    uint16_t mv; memcpy(&mv, b + 8, 2); sinfo.coreV = mv / 1000.0f;
+    int16_t cdeg; memcpy(&cdeg, b + 10, 2); sinfo.tempC = cdeg / 100.0f;
   }
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 14, b, 4, &n) == dspi::ST_OK && n == 4) { memcpy(&u, b, 4); sinfo.coreV = u / 1000.0f; }
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 13, b, 4, &n) == dspi::ST_OK && n == 4) { memcpy(&u, b, 4); sinfo.clkHz = u; }
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) { memcpy(&u, b, 4); sinfo.rate = u; }
   if (dspiLink.get(dspi::REQ_GET_BUFFER_STATS, 0, b, 44, &n) == dspi::ST_OK && n >= 8) sinfo.bufPct = b[4 + 3];
   pollMeters();  // aktualisiert CPU-Last
   lastStatusRead = millis();
@@ -811,10 +822,10 @@ Item& addItem(const char* name, Kind k) {
   it.ok = (k == K_SUB || k == K_BACK || k == K_INFO || k == K_ACTION);
   return it;
 }
-Item& dspiToggle(const char* n, uint8_t g, uint8_t s, uint16_t wv = 0) {
+Item& dspiToggle(const char* n, dspi::Cmd g, dspi::Cmd s, uint16_t wv = 0) {
   Item& it = addItem(n, K_TOGGLE); it.getReq = g; it.setReq = s; it.wVal = wv; return it;
 }
-Item& dspiFloat(const char* n, uint8_t g, uint8_t s, uint16_t wv, float mn, float mx, float step, const char* unit) {
+Item& dspiFloat(const char* n, dspi::Cmd g, dspi::Cmd s, uint16_t wv, float mn, float mx, float step, const char* unit) {
   Item& it = addItem(n, K_FLOAT); it.getReq = g; it.setReq = s; it.wVal = wv;
   it.mn = mn; it.mx = mx; it.step = step; it.unit = unit; return it;
 }
@@ -968,8 +979,7 @@ void sendItem(Item& it) {
   if (it.apply) { it.apply(it); return; }
   if (!it.setReq) return;
   if (it.kind == K_FLOAT) {
-    uint8_t p[4]; float f = it.val; memcpy(p, &f, 4);
-    dspiLink.set(it.setReq, it.wVal, p, 4);
+    setDspiFloat(it.setReq, it.wVal, it.val);
   } else {
     uint8_t u = (uint8_t)it.val;
     dspiLink.set(it.setReq, it.wVal, &u, 1);
@@ -1142,11 +1152,16 @@ bool parseOutput(const char* v, uint8_t& out, const char*& rest) {
   return true;
 }
 
-void setDspiFloat(uint8_t req, uint16_t wVal, float f) {
-  uint8_t p[4]; memcpy(p, &f, 4);
-  dspiLink.set(req, wVal, p, 4);
+// Preamp gibt es ab 1.1.7 je Eingangskanal (wValue = Kanal) - das Bedienteil stellt alle gleich ein
+void setDspiFloat(dspi::Cmd req, uint16_t wVal, float f) {
+  if (req == dspi::ROUTE_PREAMP) {
+    int nIn = st.platform ? 8 : 2;
+    for (int c = 0; c < nIn; c++) dspiLink.setFloat(req, (uint16_t)c, f);
+    return;
+  }
+  dspiLink.setFloat(req, wVal, f);
 }
-void setDspiU8(uint8_t req, uint16_t wVal, uint8_t u) { dspiLink.set(req, wVal, &u, 1); }
+void setDspiU8(dspi::Cmd req, uint16_t wVal, uint8_t u) { dspiLink.set(req, wVal, &u, 1); }
 
 // Alle Befehle fuer /api/cmd und <MQTT_BASE>/set/<befehl>
 static const char* const CMD_KEYS[] = {
@@ -1417,31 +1432,24 @@ int numInputChannels() {  // Kanalindex: erst Eingaenge, dann Ausgaenge
   return nIn < 2 ? 2 : nIn;
 }
 
-bool eqGet(uint8_t ch, uint8_t band, uint8_t param, uint8_t out[4]) {
-  uint16_t n = 0;
-  uint16_t wv = (uint16_t)(ch << 8) | (uint16_t)(band << 3) | param;
-  return dspiLink.get(dspi::REQ_GET_EQ_PARAM, wv, out, 4, &n) == dspi::ST_OK && n == 4;
-}
-
-// Ein Band lesen; Frequenz/Q/Gain nur, wenn das Band aktiv ist (spart Abfragen)
+// FILTER.BAND (ab 1.1.7): wValue = (Kanal << 8) | Band, 16 Byte in beide Richtungen:
+// Typ | Bypass | u16 Qp (Linkwitz-Transform, x512) | f32 Frequenz | f32 Q | f32 Gain
 EqBand readEqBand(uint8_t ch, uint8_t band) {
   EqBand e; e.b = band;
-  uint8_t b[4] = {0};
-  e.t = eqGet(ch, band, 0, b) ? b[0] : 0;
-  if (e.t) {
-    if (eqGet(ch, band, 1, b)) memcpy(&e.f, b, 4);
-    if (eqGet(ch, band, 2, b)) memcpy(&e.q, b, 4);
-    if (eqGet(ch, band, 3, b)) memcpy(&e.g, b, 4);
-    if (eqGet(ch, band, 4, b)) e.byp = b[0] == 1;
+  uint8_t p[16]; uint16_t n = 0;
+  if (dspiLink.get(dspi::FILTER_BAND, (uint16_t)(ch << 8) | band, p, 16, &n) == dspi::ST_OK && n == 16) {
+    e.t = p[0]; e.byp = p[1] == 1;
+    e.qp = p[2] | (p[3] << 8);
+    memcpy(&e.f, p + 4, 4); memcpy(&e.q, p + 8, 4); memcpy(&e.g, p + 12, 4);
   }
   return e;
 }
 
 bool writeEqBand(uint8_t ch, const EqBand& e) {
-  uint8_t pkt[16];
-  pkt[0] = ch; pkt[1] = e.b; pkt[2] = e.t; pkt[3] = e.byp ? 1 : 0;
-  memcpy(pkt + 4, &e.f, 4); memcpy(pkt + 8, &e.q, 4); memcpy(pkt + 12, &e.g, 4);
-  return dspiLink.set(dspi::REQ_SET_EQ_PARAM, 0, pkt, sizeof pkt) == dspi::ST_OK;
+  uint8_t p[16];
+  p[0] = e.t; p[1] = e.byp ? 1 : 0; p[2] = e.qp & 0xFF; p[3] = e.qp >> 8;  // Qp unveraendert zuruecksenden
+  memcpy(p + 4, &e.f, 4); memcpy(p + 8, &e.q, 4); memcpy(p + 12, &e.g, 4);
+  return dspiLink.set(dspi::FILTER_BAND, (uint16_t)(ch << 8) | e.b, p, sizeof p) == dspi::ST_OK;
 }
 
 void eqBandJson(Json& j, uint8_t ch, uint8_t band, bool comma) {
@@ -1480,10 +1488,9 @@ void handleEqSet() {
   bool ok = false;
   for (int ch : chans) {
     if (ch < 0 || ch >= nCh || (xo && ch < nIn)) continue;
-    uint8_t pkt[16];
-    pkt[0] = ch; pkt[1] = b; pkt[2] = t; pkt[3] = byp;
-    memcpy(pkt + 4, &f, 4); memcpy(pkt + 8, &q, 4); memcpy(pkt + 12, &g, 4);
-    ok |= dspiLink.set(dspi::REQ_SET_EQ_PARAM, 0, pkt, sizeof pkt) == dspi::ST_OK;
+    EqBand e = readEqBand(ch, b);   // liefert u. a. das gespeicherte Qp
+    e.b = b; e.t = t; e.byp = byp; e.f = f; e.q = q; e.g = g;
+    ok |= writeEqBand(ch, e);
   }
   web.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "fehlgeschlagen");
 }
@@ -1984,7 +1991,7 @@ void openEqScreen(uint8_t ch) {
   if (ch < nIn) snprintf(eqTitle, sizeof eqTitle, "Eingang %s", ch == 0 ? "L" : "R");
   else snprintf(eqTitle, sizeof eqTitle, "Ausgang %d", ch - nIn + 1);
   uint8_t b[4]; uint16_t n = 0; uint32_t rate = 0;
-  if (dspiLink.get(dspi::REQ_GET_STATUS, 15, b, 4, &n) == dspi::ST_OK && n == 4) memcpy(&rate, b, 4);
+  if (dspiLink.get(dspi::SYS_SYSTEM_STATUS, 0, b, 16, &n) == dspi::ST_OK && n >= 8) memcpy(&rate, b + 4, 4);
   eqFs = rate ? rate : 48000;
   // Laden dauert einen Moment -> kurz anzeigen
   spr.fillSprite(BG); spr.setTextDatum(MC_DATUM); spr.setTextFont(2); spr.setTextColor(TFT_LIGHTGREY, BG);
@@ -2600,10 +2607,13 @@ void drawMain() {
     spr.setTextDatum(MC_DATUM);
     spr.setTextColor(TFT_ORANGE, BG);
     spr.setTextFont(4);
-    spr.drawString("DSPi nicht erreichbar", 160, 80);
+    bool old = dspiLink.proto == dspi::PROTO_LEGACY, odd = dspiLink.proto == dspi::PROTO_INCOMPATIBLE;
+    spr.drawString(old ? "DSPi-Firmware zu alt" : odd ? "DSPi-Protokoll unbekannt" : "DSPi nicht erreichbar", 160, 80);
     spr.setTextFont(2);
     spr.setTextColor(TFT_LIGHTGREY, BG);
-    spr.drawString("UART an GP4/GP5 aktiviert? TX/RX gekreuzt?", 160, 112);
+    spr.drawString(old ? "1.1.6 erkannt - bitte DSPi auf 1.1.7 updaten"
+                 : odd ? "Bedienteil-Firmware passt nicht zur DSPi"
+                       : "UART an GP4/GP5 aktiviert? TX/RX gekreuzt?", 160, 112);
     spr.pushSprite(0, 0);
     return;
   }
@@ -2876,8 +2886,10 @@ void loop() {
       if (sendVolume(volTarget)) {
         volSent = volTarget;
         st.volume = volTarget;
-      } else {
+      } else if (dspiLink.lastStatus < dspi::VC_ERR_UNKNOWN) {
         st.online = false; dirty = true;
+      } else {
+        volTarget = NAN; volSent = NAN;   // Wert abgelehnt -> nicht endlos wiederholen
       }
     }
     if (volTarget == volSent && now - lastTurn > 400) { volTarget = NAN; volSent = NAN; }

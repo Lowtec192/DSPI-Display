@@ -41,6 +41,10 @@ An jedem PCM5102-Modul: **SCK auf GND** (Lötbrücke vorne), Rückseite **FLT=L,
 
 Encoder am T-Display: A = GPIO1, B = GPIO2, Taster = GPIO3 (jeweils gegen GND).
 
+### DSPi-Firmware-Version
+
+Das Bedienteil spricht das neue Steuerprotokoll mit Befehlsseiten und braucht **DSPi-Firmware 1.1.7 oder neuer** (getestet gegen 1.1.7-beta2). Beim Verbinden fragt es zuerst `SYS.PROTOCOL_INFO` ab; meldet sich eine ältere Firmware (1.1.6), sendet es keine weiteren Befehle und zeigt „DSPi-Firmware zu alt“ an. Nach dem Update der DSPi bleiben die Einstellungen (inkl. UART) erhalten.
+
 ### Einstellungen in der DSPi Console
 
 - Ausgänge 1–3 als **I2S**, PDM-Sub aus
