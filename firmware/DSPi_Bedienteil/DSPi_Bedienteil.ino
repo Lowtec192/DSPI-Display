@@ -2871,7 +2871,8 @@ void layVolume(const lay::El& e) {
   spr.setFont(f); spr.setTextSize(max(1, (int)e.size));
   char v[12]; snprintf(v, sizeof v, "%.1f", shown);
   int tw = spr.textWidth(v), fh = spr.fontHeight();
-  if (e.fx == lay::FX_BACKDROP) { int bx, by; textBox(e.datum, e.x, e.y, tw + ((e.flags & lay::F1) ? 24 : 0), fh, bx, by); fxBox(e, bx, by, tw + ((e.flags & lay::F1) ? 24 : 0), fh); }
+  // Hinterlegung: Lage aus der Zahl allein (so wird sie ausgerichtet), "dB" steht rechts daneben
+  if (e.fx == lay::FX_BACKDROP) { int bx, by; textBox(e.datum, e.x, e.y, tw, fh, bx, by); fxBox(e, bx, by, tw + ((e.flags & lay::F1) ? 24 : 0), fh); }
   fxText(e, v, e.x, e.y, e.c1);
   if (e.flags & lay::F1) {
     int hx = e.datum & 3, vy = e.datum >> 2;

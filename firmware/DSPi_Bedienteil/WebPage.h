@@ -634,7 +634,7 @@ function lRender(c,L,ed){
       k.save();if(mq){k.beginPath();k.rect(b.x-3,b.y-3,b.w+6,b.h+6);k.clip();const off=(Date.now()/40)%(tw+40);fxTextW(k,e,t,b.x-off,b.y+fh/2,col);fxTextW(k,e,t,b.x-off+tw+40,b.y+fh/2,col)}
       else fxTextW(k,e,t,b.x,b.y+fh/2,col);k.restore();if(mq)b.w=e.w}
     else if(e.type==2){const mute=S&&S.mute;let t=mute?'MUTE':(S?(+S.vol).toFixed(1):'-23.5');const fh=mute?lFont(k,2,2*Math.max(1,e.size)):lFont(k,e.font,e.size);
-      const tw=k.measureText(t).width,dbw=(!mute&&(e.flags&1))?24:0;b=lBox(e,tw,fh);if(e.fx==3){const bb=lBox(e,tw+dbw,fh);fxBoxW(k,e,bb.x,bb.y,bb.w,bb.h)}
+      const tw=k.measureText(t).width,dbw=(!mute&&(e.flags&1))?24:0;b=lBox(e,tw,fh);if(e.fx==3)fxBoxW(k,e,b.x,b.y,tw+dbw,fh);  // Kasten ab der Zahl, "dB" rechts daneben
       fxTextW(k,e,t,b.x,b.y+fh/2,c565(mute?e.c2:e.c1));
       if(dbw){lFont(k,1,1);k.fillStyle='#d3d3d3';k.fillText('dB',b.x+tw+4,b.y+fh-7);b.w+=28}}
     else if(e.type==3){const w=Math.max(10,e.w),h=Math.max(8,e.h),ml=mList(e),n=ml.length;let grp=0;for(let j=1;j<n;j++)if(ml[j].o!=ml[j-1].o)grp++;
