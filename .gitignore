@@ -3,10 +3,12 @@ build/
 *.bin
 *.elf
 *.map
-# Generierte Gehaeuse-Dateien (mit den Skripten unter gehaeuse/ neu erzeugen)
+# Gehaeuse: noch in Arbeit, kommt spaeter ins Repo
+gehaeuse/
 out/
 out2/
 *.stl
+*.step
 # Python / Editor
 __pycache__/
 *.pyc

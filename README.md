@@ -97,19 +97,17 @@ Beim Verbinden meldet das Bedienteil alle `set/`-Topics einmal leer, damit ioBro
 
 Minimaler Sketch, der einen Stream per S/PDIF ausgibt – zum Prüfen der S/PDIF-Strecke ohne das ganze Bedienteil.
 
-## Gehäuse (`gehaeuse/`)
+## Gehäuse
 
-Parametrische [CadQuery](https://cadquery.readthedocs.io)-Skripte (Maße oben im Skript, vor dem Druck nachmessen):
-
-- `dspi_gehaeuse_hochkant.py` – kompakt, DAC-Boards stehend (ca. 38 × 56 × 39 mm), STEP liegt bei
-- `dspi_gehaeuse_flach.py` – flach, Boards nebeneinander (ca. 122 × 60 × 20 mm)
-
-```
-pip install cadquery
-python3 dspi_gehaeuse_hochkant.py   # erzeugt STL + STEP
-```
+Ein 3D-gedrucktes Gehäuse ist in Arbeit und kommt ins Repo, sobald es fertig ist.
 
 ## Hinweise
 
 - Der ESP32-S3 hat keinen APLL; der S/PDIF-Takt entsteht über einen gebrochenen Teiler. Bei mir läuft es sauber, bei Knacksern hier zuerst nachsehen.
 - Die Weboberfläche zeigt den Homescreen nur angenähert; maßgeblich ist die Live-Vorschau am Gerät.
+
+## Lizenz
+
+Die Firmware steht unter der **GNU General Public License v3.0** (siehe [LICENSE](LICENSE)) – passend zu den verwendeten Bibliotheken (u. a. arduino-audio-tools, GPLv3).
+
+Du möchtest das Projekt kommerziell einsetzen oder brauchst eine andere Lizenz? Dann melde dich gern über ein [Issue](../../issues) – ich freue mich zu hören, wo es zum Einsatz kommt.
