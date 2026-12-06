@@ -1,0 +1,115 @@
+# DSPi-Soundkarte
+
+6-Kanal-USB-Soundkarte mit DSP auf Basis der [DSPi-Firmware von WeebLabs](https://github.com/WeebLabs/DSPi), dazu ein Bedienteil mit Display, Webradio, Weboberfläche und ioBroker-Anbindung.
+
+Angefangen als „mal sehen was draus wird“-Projekt mit einem PCM5102A-Board.
+
+![Homescreen-Designer](docs/homescreen-designer.png)
+
+## Hardware
+
+| Teil | Aufgabe |
+|---|---|
+| Waveshare **RP2350-Zero** | DSPi-Firmware: USB-Soundkarte, Mixer, PEQ, Frequenzweichen, Delay |
+| 3× **PCM5102A**-Modul (GY-PCM5102) | DACs, zusammen 6 Kanäle (Line-Pegel) |
+| LilyGO **T-Display S3** | Bedienteil: Display, Encoder, Weboberfläche, Webradio (S/PDIF), MQTT |
+| Drehencoder mit Taster | Lautstärke / Mute / Menü |
+
+### Verdrahtung
+
+**RP2350-Zero (DSPi) → PCM5102A**
+
+| RP2350-Zero | PCM5102 #1 | #2 | #3 |
+|---|---|---|---|
+| GP14 | BCK | BCK | BCK |
+| GP15 | LCK | LCK | LCK |
+| GP6 | DIN | – | – |
+| GP7 | – | DIN | – |
+| GP8 | – | – | DIN |
+| 5V / GND | VIN / GND | VIN / GND | VIN / GND |
+
+An jedem PCM5102-Modul: **SCK auf GND** (Lötbrücke vorne), Rückseite **FLT=L, DEMP=L, XSMT=H, FMT=L**.
+
+**T-Display S3 ↔ RP2350-Zero**
+
+| T-Display S3 | | RP2350-Zero | Zweck |
+|---|---|---|---|
+| GPIO17 (TX) | → | GP5 (RX) | UART-Steuerung |
+| GPIO18 (RX) | ← | GP4 (TX) | UART-Steuerung |
+| GPIO21 | → | GP13 | S/PDIF (Webradio) |
+| GND | — | GND | |
+
+Encoder am T-Display: A = GPIO1, B = GPIO2, Taster = GPIO3 (jeweils gegen GND).
+
+### Einstellungen in der DSPi Console
+
+- Ausgänge 1–3 als **I2S**, PDM-Sub aus
+- **UART-Steuerung** an (TX = GP4, RX = GP5, 115200 Baud)
+- **S/PDIF-Eingang** auf **GP13** legen (GP5 ist vom UART belegt), MCK aus
+- Danach **speichern**, sonst gilt die Pin-Änderung nur bis zum Neustart
+
+## Firmware Bedienteil (`firmware/DSPi_Bedienteil`)
+
+### Bauen (Arduino IDE)
+
+- Board: **ESP32S3 Dev Module**, Flash 16 MB, PSRAM **OPI PSRAM**, USB CDC On Boot **Enabled**
+- Partitionsschema: **„16M Flash (3MB APP/9.9MB FATFS)“** – der Sketch ist zu groß für das Standardschema, und im FAT-Bereich liegen Homescreen-Layouts und Bilder
+- Entwickelt und kompiliert mit ESP32-Arduino-Core **4.0.0-alpha1** (mit diesem Core stürzt TFT_eSPI ab, deshalb LovyanGFX)
+- Bibliotheken:
+  - [LovyanGFX](https://github.com/lovyan03/LovyanGFX), [PubSubClient](https://github.com/knolleary/pubsubclient) (Bibliotheksverwalter)
+  - [arduino-audio-tools](https://github.com/pschatzmann/arduino-audio-tools) und [arduino-libhelix](https://github.com/pschatzmann/arduino-libhelix) (als ZIP von GitHub)
+- Startwerte in `config.h` (WLAN, MQTT, OTA-Passwort). WLAN und MQTT lassen sich auch später in der Weboberfläche einstellen; ohne bekanntes WLAN öffnet das Bedienteil den Hotspot **DSPi-Setup**.
+
+Nach dem Umstellen des Partitionsschemas einmal per USB flashen, danach geht OTA wieder. Beim ersten Start wird der FAT-Bereich eingerichtet („Speicher wird eingerichtet …“).
+
+### Funktionen
+
+- Lautstärke, Mute, Presets, Menü (Klang, Ausgänge, Testton, Equalizer, Einstellungen, Status), Standby mit Uhr, Sleep-Timer, Nachtmodus
+- **Webradio**: MP3/AAC, http/https, .m3u/.pls, bis 16 Sender, eigene Task mit PSRAM-Puffer, Ausgabe per S/PDIF an die DSPi. Der DSPi-Eingang wird beim Start automatisch auf S/PDIF und beim Stopp zurück gestellt. Eigener Radio-Pegel (Standard −2 dB).
+- **Weboberfläche** (`http://dspi-bedienteil.local`), passt sich an Handy, Tablet und PC an (1–3 Spalten)
+- **Homescreen-Designer** in der Weboberfläche: Elemente verschieben, Schriften/Farben, eigene Texte mit Platzhaltern, Rechtecke, Linien, PNG-Bilder; 4 Layouts plus Standard; Live-Vorschau am Gerät
+- **MQTT** (z. B. ioBroker), OTA-Update, Startanimation
+
+Tasten: GPIO14 / BOOT kurz = Preset vor / zurück, GPIO14 lang = nächster Sender, BOOT lang = Radio an/aus.
+
+### MQTT
+
+Status unter `dspi/<name>`, Befehle an `dspi/set/<befehl>`:
+
+| Befehl | Wert |
+|---|---|
+| `volume` | dB, z. B. `-25` |
+| `mute`, `night`, `loudness`, `leveller`, `crossfeed`, `bypass`, `radio` | `true` / `false` / `toggle` |
+| `preset` | 1–10 |
+| `input` | 0 USB, 1 S/PDIF, 2 I2S |
+| `station` | Sendernummer ab 1 |
+| `radiostep` | `1` / `-1` |
+| `radiogain` | −12 … 0 |
+| `layout` | 0 = Standard, 1–4 |
+
+Beim Verbinden meldet das Bedienteil alle `set/`-Topics einmal leer, damit ioBroker die Objekte anlegt (abschaltbar unter Netzwerk → MQTT). Ungültige Werte (z. B. `NaN`) werden verworfen.
+
+### Platzhalter im Homescreen-Designer
+
+`{time}` `{timesec}` `{date}` `{weekday}` `{clock}` `{vol}` `{pnum}` `{pname}` `{source}` `{input}` `{station}` `{title}` `{rstate}` `{badges}` `{cpu}` `{mode}` `{temp}` `{ip}` `{rssi}` `{fw}` `{buf}`
+
+## Test-Sketch Webradio (`firmware/webradio_spdif`)
+
+Minimaler Sketch, der einen Stream per S/PDIF ausgibt – zum Prüfen der S/PDIF-Strecke ohne das ganze Bedienteil.
+
+## Gehäuse (`gehaeuse/`)
+
+Parametrische [CadQuery](https://cadquery.readthedocs.io)-Skripte (Maße oben im Skript, vor dem Druck nachmessen):
+
+- `dspi_gehaeuse_hochkant.py` – kompakt, DAC-Boards stehend (ca. 38 × 56 × 39 mm), STEP liegt bei
+- `dspi_gehaeuse_flach.py` – flach, Boards nebeneinander (ca. 122 × 60 × 20 mm)
+
+```
+pip install cadquery
+python3 dspi_gehaeuse_hochkant.py   # erzeugt STL + STEP
+```
+
+## Hinweise
+
+- Der ESP32-S3 hat keinen APLL; der S/PDIF-Takt entsteht über einen gebrochenen Teiler. Bei mir läuft es sauber, bei Knacksern hier zuerst nachsehen.
+- Die Weboberfläche zeigt den Homescreen nur angenähert; maßgeblich ist die Live-Vorschau am Gerät.

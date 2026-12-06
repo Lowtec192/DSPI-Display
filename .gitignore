@@ -1,0 +1,14 @@
+# Build-Ausgaben
+build/
+*.bin
+*.elf
+*.map
+# Generierte Gehaeuse-Dateien (mit den Skripten unter gehaeuse/ neu erzeugen)
+out/
+out2/
+*.stl
+# Python / Editor
+__pycache__/
+*.pyc
+.vscode/
+.DS_Store
