@@ -368,7 +368,13 @@ void pollSource() {
 // Erst das Protokoll pruefen (SYS.PROTOCOL_INFO). Firmware 1.1.6 und aelter versteht die
 // Befehlsseiten nicht und wuerde andere, alte Befehle ausfuehren -> dann gar nichts senden.
 bool connectDspi() {
-  if (!dspiLink.probe()) {
+  // Kurzes Timeout: die Antwort kommt bei 115200 Baud nach wenigen ms. Ist keine DSPi da,
+  // blockiert der Versuch so nur kurz, und WLAN/Webinterface/OTA laufen fluessig weiter.
+  uint32_t to = dspiLink.timeoutMs;
+  dspiLink.timeoutMs = 60;
+  bool ok = dspiLink.probe();
+  dspiLink.timeoutMs = to;
+  if (!ok) {
     if (dspiLink.proto == dspi::PROTO_LEGACY) Serial.println("DSPi: Firmware zu alt (1.1.6?) - bitte 1.1.7 flashen");
     else if (dspiLink.proto == dspi::PROTO_INCOMPATIBLE) Serial.printf("DSPi: unbekannte Protokollversion %u.%u\n", dspiLink.protoMajor, dspiLink.protoMinor);
     return false;
@@ -2614,6 +2620,12 @@ void drawMain() {
     spr.drawString(old ? "1.1.6 erkannt - bitte DSPi auf 1.1.7 updaten"
                  : odd ? "Bedienteil-Firmware passt nicht zur DSPi"
                        : "UART an GP4/GP5 aktiviert? TX/RX gekreuzt?", 160, 112);
+    // WLAN-Zustand trotzdem anzeigen, damit Webinterface/OTA erreichbar sind
+    char w[48];
+    if (apMode) snprintf(w, sizeof w, "Setup-WLAN %s  ->  %s", AP_SSID, WiFi.softAPIP().toString().c_str());
+    else if (WiFi.status() == WL_CONNECTED) snprintf(w, sizeof w, "WLAN ok  ->  http://%s", WiFi.localIP().toString().c_str());
+    else snprintf(w, sizeof w, "WLAN verbindet ...");
+    spr.drawString(w, 160, 140);
     spr.pushSprite(0, 0);
     return;
   }
@@ -2823,9 +2835,10 @@ void loop() {
     screen = SCR_MAIN;
     if (standby) wake();
     readDetents();
-    if (now - lastRetry > 1000) {
+    if (now - lastRetry > 2000) {
       lastRetry = now;
-      if ((st.online = connectDspi())) dirty = true;
+      st.online = connectDspi();
+      dirty = true;   // auch ohne DSPi neu zeichnen (WLAN-Zeile)
     }
     if (dirty) { drawUi(); dirty = false; }
     return;
