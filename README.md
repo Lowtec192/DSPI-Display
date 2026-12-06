@@ -1,4 +1,4 @@
-# DSPi-Soundkarte
+# DSPI-Display
 
 6-Kanal-USB-Soundkarte mit DSP auf Basis der [DSPi-Firmware von WeebLabs](https://github.com/WeebLabs/DSPi), dazu ein Bedienteil mit Display, Webradio, Weboberfläche und ioBroker-Anbindung.
 
