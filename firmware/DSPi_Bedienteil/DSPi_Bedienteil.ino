@@ -45,6 +45,7 @@
 #include "WebPage.h"
 #include "Radio.h"
 #include "Layout.h"
+#include "OnlineUpdate.h"
 
 // ---------------- Pins und Konstanten -------------------------------------
 constexpr int PIN_UART_TX = 17;   // -> DSPi RX (RP2350 GP5)
@@ -146,6 +147,10 @@ uint32_t lastActivity = 0;
 uint32_t clipUntil = 0;
 uint32_t lastWebMeters = 0;  // Web-Oberflaeche fragt Pegel ab -> Pegel weiter abfragen
 bool otaActive = false;
+oupd::Updater fwUpd;            // Online-Update von den GitHub-Releases
+
+// Web-Oberflaeche: optionales Hintergrundbild (laedt der Browser von picsum.photos)
+struct UiCfg { bool bg = false, gray = false; uint16_t change = 60; uint8_t blur = 2, trans = 30; char pin[24] = ""; } uicfg;
 volatile uint16_t wifiReason = 0;   // letzter Trennungsgrund vom WLAN-Treiber
 
 // Uebersetzt die haeufigsten Trennungsgruende in Klartext fuer die Statusseite.
@@ -1398,6 +1403,7 @@ void sendConfig() {
   j.boolean("mqttConnected", mqtt.connected(), false);
   j.add("},\"status\":{");
   j.str("fw", st.fw);
+  j.str("bt", FW_VERSION);
   j.add("\"temp\":%.1f,\"cpu0\":%u,\"cpu1\":%u,\"rate\":%lu,\"buf\":%d,\"clk\":%lu,\"coreV\":%.2f,\"uptime\":%lu}}",
         isnan(sinfo.tempC) ? 0.0f : sinfo.tempC, st.cpu0, st.cpu1, (unsigned long)sinfo.rate, sinfo.bufPct,
         (unsigned long)(sinfo.clkHz / 1000000), isnan(sinfo.coreV) ? 0.0f : sinfo.coreV, (unsigned long)(millis() / 1000));
@@ -1532,6 +1538,74 @@ void handleImgUpload() {
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     if (imgUploadFile) imgUploadFile.close();
   }
+}
+
+void loadUiCfg() {
+  uicfg.bg = prefs.getBool("uiBg", false);
+  uicfg.gray = prefs.getBool("uiGray", false);
+  uicfg.change = prefs.getUShort("uiChg", 60);
+  uicfg.blur = prefs.getUChar("uiBlur", 2);
+  uicfg.trans = prefs.getUChar("uiTr", 30);
+  prefs.getString("uiPin", uicfg.pin, sizeof uicfg.pin);
+}
+void saveUiCfg() {
+  prefs.putBool("uiBg", uicfg.bg); prefs.putBool("uiGray", uicfg.gray);
+  prefs.putUShort("uiChg", uicfg.change); prefs.putUChar("uiBlur", uicfg.blur);
+  prefs.putUChar("uiTr", uicfg.trans); prefs.putString("uiPin", uicfg.pin);
+}
+
+void sendOnline() {
+  static char buf[768];
+  Json j(buf, sizeof buf);
+  const oupd::ReleaseInfo& r = fwUpd.info();
+  j.add("{");
+  j.str("repo", FW_REPO);
+  j.str("current", FW_VERSION);
+  j.boolean("daily", fwUpd.daily);
+  j.boolean("checking", fwUpd.checking());
+  if (fwUpd.everChecked()) j.add("\"checked_s\":%lu,", (unsigned long)fwUpd.checkedAgoS(millis()));
+  if (r.version.length()) { j.str("latest", r.version.c_str()); j.add("\"size\":%lu,", (unsigned long)r.size); }
+  if (fwUpd.error().length()) j.str("error", fwUpd.error().c_str());
+  if (fwUpd.pendingVer.length()) j.str("installing", fwUpd.pendingVer.c_str());
+  if (fwUpd.lastErr) { j.str("install_error", oupd::errText(fwUpd.lastErr)); j.str("install_version", fwUpd.lastErrVer.c_str()); }
+  j.add("\"releases\":\"https://github.com/%s/releases\",", FW_REPO);
+  j.boolean("newer", fwUpd.newer(), false);
+  j.add("}");
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", buf);
+}
+
+// Fortschritt eines Firmware-Updates am Display (Online-Update und OTA)
+void drawUpdateScreen(const char* title, int pct, const char* sub = nullptr) {
+  spr.fillSprite(BG);
+  spr.setTextDatum(MC_DATUM); spr.setTextFont(4); spr.setTextColor(ACC, BG);
+  spr.drawString(title, 160, 70);
+  spr.drawRoundRect(30, 100, 260, 14, 4, DIM);
+  if (pct > 0) spr.fillRoundRect(30, 100, 260 * pct / 100, 14, 4, ACC);
+  char t[48];
+  if (sub) snprintf(t, sizeof t, "%s", sub); else snprintf(t, sizeof t, "%d %%", pct);
+  spr.setTextFont(2); spr.setTextColor(TFT_LIGHTGREY, BG);
+  spr.drawString(t, 160, 130);
+  spr.pushSprite(0, 0);
+}
+
+// Angefordertes Online-Update ausfuehren (blockiert bis zum Neustart oder Fehler)
+void runOnlineUpdate() {
+  String v = fwUpd.pendingVer;
+  otaActive = true;
+  if (tt.running) stopTone();
+  radioP.stop();
+  standby = false; applyBrightness();
+  struct tm t;
+  bool tOk = timeValid(&t);
+  char title[32]; snprintf(title, sizeof title, "Update auf %s", v.c_str());
+  fwUpd.install(v, tOk,
+    [&](int pct) { drawUpdateScreen(title, pct, pct == 0 ? "lade von GitHub ..." : nullptr); },
+    [&](const char* e) { drawUpdateScreen("Update fehlgeschlagen", 0, e); delay(3000); });
+  // nur bei Fehler kommt die Funktion zurueck
+  fwUpd.pendingVer = "";
+  otaActive = false;
+  dirty = true;
 }
 
 void setupWeb() {
@@ -1682,6 +1756,47 @@ void setupWeb() {
     mqtt.setServer(ncfg.mqttHost, ncfg.mqttPort);
     lastMqttTry = 0;
     web.send(200, "text/plain", "gespeichert");
+  });
+  // ---- Oberflaeche (Hintergrundbild) ----
+  web.on("/api/ui", HTTP_GET, []() {
+    markWeb();
+    char b[200], pin[48]; jsonEscape(pin, sizeof pin, uicfg.pin);
+    snprintf(b, sizeof b, "{\"bg\":%s,\"change\":%u,\"blur\":%u,\"gray\":%s,\"trans\":%u,\"pin\":\"%s\"}",
+             uicfg.bg ? "true" : "false", uicfg.change, uicfg.blur, uicfg.gray ? "true" : "false", uicfg.trans, pin);
+    web.sendHeader("Cache-Control", "no-store");
+    web.send(200, "application/json", b);
+  });
+  web.on("/api/ui", HTTP_POST, []() {
+    markWeb();
+    if (web.hasArg("bg")) uicfg.bg = web.arg("bg") == "1";
+    if (web.hasArg("gray")) uicfg.gray = web.arg("gray") == "1";
+    if (web.hasArg("change")) uicfg.change = constrain(web.arg("change").toInt(), 0, 1440);
+    if (web.hasArg("blur")) uicfg.blur = constrain(web.arg("blur").toInt(), 0, 10);
+    if (web.hasArg("trans")) uicfg.trans = constrain(web.arg("trans").toInt(), 0, 100);
+    if (web.hasArg("pin")) {
+      String p = web.arg("pin"); String clean;
+      for (char c : p) if (isalnum((unsigned char)c)) clean += c;   // nur Buchstaben/Ziffern (Teil der Bild-URL)
+      strncpy(uicfg.pin, clean.c_str(), sizeof uicfg.pin - 1); uicfg.pin[sizeof uicfg.pin - 1] = 0;
+    }
+    saveUiCfg();
+    web.send(200, "text/plain", "ok");
+  });
+  // ---- Firmware-Update von GitHub ----
+  web.on("/api/online", HTTP_GET, []() { markWeb(); sendOnline(); });
+  web.on("/api/online", HTTP_POST, []() {
+    markWeb();
+    String a = web.arg("action");
+    if (web.hasArg("daily")) fwUpd.setDaily(web.arg("daily") == "1");
+    if (a == "check") fwUpd.checkNow();
+    else if (a == "install") {
+      String v = web.arg("version");
+      if (!v.length() || v.length() > 12) { web.send(400, "text/plain", "Version fehlt"); return; }
+      fwUpd.pendingVer = v;
+      fwUpd.lastErr = 0;
+      web.send(200, "text/plain", "Update startet");
+      return;
+    }
+    web.send(200, "text/plain", "ok");
   });
   // Im Setup-Hotspot leitet jede unbekannte Adresse auf die Einrichtungsseite um.
   // So oeffnen Handys das "Captive Portal" automatisch.
@@ -1912,6 +2027,8 @@ void netLoop(uint32_t now) {
   ArduinoOTA.handle();
   web.handleClient();
   mqttLoop(now);
+  { struct tm t; fwUpd.loop(now, true, timeValid(&t)); }
+  if (fwUpd.pendingVer.length() && !otaActive) runOnlineUpdate();
 }
 
 // ---------------- Equalizer am Display ------------------------------------
@@ -2799,6 +2916,9 @@ void setup() {
 
   prefs.begin("dspi-bt", false);
   loadSettings();
+  loadUiCfg();
+  fwUpd.load();
+  Serial.printf("DSPi-Bedienteil Firmware %s\n", FW_VERSION);
 
   tft.init();
   tft.setRotation(1);  // quer, USB rechts; 3 = um 180 Grad gedreht

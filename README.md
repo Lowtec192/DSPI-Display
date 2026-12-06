@@ -68,13 +68,24 @@ Das Bedienteil spricht das neue Steuerprotokoll mit Befehlsseiten und braucht **
 
 Nach dem Umstellen des Partitionsschemas einmal per USB flashen, danach geht OTA wieder. Beim ersten Start wird der FAT-Bereich eingerichtet („Speicher wird eingerichtet …“).
 
+### Erstes Flashen ohne Arduino IDE
+
+Unter [Releases](https://github.com/Lowtec192/DSPI-Display/releases) liegt zu jeder Version `dspi-bedienteil-<version>-tdisplay-s3-full.bin`. Die per USB an Adresse `0x0` flashen (z. B. `esptool.py --chip esp32s3 write_flash 0x0 …-full.bin`); Einstellungen, Layouts und Bilder bleiben dabei erhalten.
+
+### Online-Update
+
+Unter **Einstellungen → Firmware** zeigt die Weboberfläche die installierte und die neueste Version auf GitHub. **„Auf x.y.z aktualisieren“** lädt die Datei aus dem Release, prüft sie (HTTPS mit Zertifikatsprüfung, Größe und SHA-256 aus `release.json`) und aktiviert sie erst dann; der Fortschritt steht am Display. Optional schaut das Bedienteil einmal am Tag nach. Abschalten (z. B. für einen eigenen Fork ohne Releases): `FW_REPO ""` in `config.h`.
+
+Für Entwickler: Der Workflow `.github/workflows/firmware.yml` baut bei jedem Push. Gibt es zur `FW_VERSION` aus `config.h` noch kein Release, legt er eines an (`.bin`, `-full.bin`, `SHA256SUMS.txt`, `release.json`). Ein neues Release gibt es also durch Hochzählen von `FW_VERSION`.
+
 ### Funktionen
 
 - Lautstärke, Mute, Presets, Menü (Klang, Ausgänge, Testton, Equalizer, Einstellungen, Status), Standby mit Uhr, Sleep-Timer, Nachtmodus
 - **Webradio**: MP3/AAC, http/https, .m3u/.pls, bis 16 Sender, eigene Task mit PSRAM-Puffer, Ausgabe per S/PDIF an die DSPi. Der DSPi-Eingang wird beim Start automatisch auf S/PDIF und beim Stopp zurück gestellt. Eigener Radio-Pegel (Standard −2 dB).
-- **Weboberfläche** (`http://dspi-bedienteil.local`), passt sich an Handy, Tablet und PC an (1–3 Spalten)
+- **Weboberfläche** (`http://dspi-bedienteil.local`) im Stil des [Statusdisplays](https://github.com/Lowtec192/Statusdisplay): Bedienung, Equalizer, Homescreen-Designer, Einstellungen; passt sich an Handy und PC an, optional mit Hintergrundbild (picsum.photos, lädt nur der Browser)
 - **Homescreen-Designer** in der Weboberfläche: Elemente verschieben, Schriften/Farben, eigene Texte mit Platzhaltern, Rechtecke, Linien, PNG-Bilder; 4 Layouts plus Standard; Live-Vorschau am Gerät
-- **MQTT** (z. B. ioBroker), OTA-Update, Startanimation
+- **MQTT** (z. B. ioBroker), Startanimation
+- **Firmware-Update** direkt aus den GitHub-Releases (Einstellungen → Firmware) oder per OTA aus der Arduino IDE
 
 Tasten: GPIO14 / BOOT kurz = Preset vor / zurück, GPIO14 lang = nächster Sender, BOOT lang = Radio an/aus.
 

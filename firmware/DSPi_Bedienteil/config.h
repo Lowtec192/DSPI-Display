@@ -3,6 +3,13 @@
 // hier sind nur Startwerte, falls im Bedienteil noch nichts gespeichert ist.
 #pragma once
 
+// ---------------- Firmware -------------------------------------------------
+// Versionsnummer dieses Standes. Hochzaehlen und nach main pushen -> die CI baut ein
+// GitHub-Release, das sich im Webinterface unter Einstellungen -> Firmware installieren laesst.
+#define FW_VERSION    "0.3.0"
+// GitHub-Repo fuer das Online-Update ("" = aus, z. B. fuer einen eigenen Fork ohne Releases)
+#define FW_REPO       "Lowtec192/DSPI-Display"
+
 // ---------------- WLAN ----------------------------------------------------
 // Optional. Leer lassen und stattdessen den Setup-Hotspot benutzen:
 // Findet das Bedienteil kein bekanntes WLAN, oeffnet es den Hotspot AP_SSID.
@@ -35,7 +42,7 @@
 #define MQTT_BASE     "dspi"   // Topics: dspi/volume, dspi/set/volume, ...
 
 // ---------------- Lautstaerke ----------------------------------------------
-// true  = Master-Volume (0xD2, -127..0 dB, unabhaengig vom PC-Regler)
-// false = User-Volume (0xDA, -60..0 dB, gleicher Wert wie der Lautstaerkeregler am PC;
+// true  = Master-Volume (ROUTE.MASTER_VOLUME, -127..0 dB, unabhaengig vom PC-Regler)
+// false = User-Volume (ROUTE.USER_VOLUME, -60..0 dB, gleicher Wert wie der Lautstaerkeregler am PC;
 //         sinnvoll, wenn du die Loudness-Kompensation nutzt)
 #define USE_MASTER_VOLUME true

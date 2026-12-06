@@ -104,6 +104,13 @@ button.play{min-width:52px}
 .hint{color:var(--dim);font-size:13px;margin-top:8px}
 .msg{color:var(--acc);font-size:13px;margin-top:8px;min-height:18px}
 input[type=checkbox],input[type=radio]{accent-color:var(--acc)}
+.ck{display:flex;gap:6px;align-items:center;color:var(--txt);font-size:14px;margin-top:8px}
+/* optionales Hintergrundbild (wie Statusdisplay) */
+body.hasbg::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(rgba(12,14,18,var(--bgdim,.66)),rgba(12,14,18,calc(var(--bgdim,.66) + .12))),var(--bgimg) center/cover no-repeat;animation:bgin .8s ease}
+@keyframes bgin{from{opacity:0}to{opacity:1}}
+body.hasbg .card{background:rgba(29,32,38,var(--cardA,.83));backdrop-filter:blur(8px)}
+body.hasbg #top{background:rgba(20,22,26,calc(var(--cardA,.83) - .05));backdrop-filter:blur(8px)}
+body.hasbg footer.credit{color:#c8ccd4;text-shadow:0 1px 3px #000}
 input[type=file]{color:var(--dim);font:inherit;font-size:13px}
 input[type=file]::file-selector-button{background:var(--btn);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin-right:8px;font:inherit;cursor:pointer}
 footer.credit{max-width:1100px;margin:6px auto 22px;padding:0 16px;text-align:center;font-size:12px;color:var(--dim)}
@@ -291,8 +298,27 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="btns"><button class="pri grow" id="mqttsave">MQTT speichern</button></div>
   <div class="msg" id="mqttmsg"></div>
 </details>
+
+<details class="card" id="uicard"><summary><h2>Oberfläche</h2></summary>
+  <label class="ck" style="margin-top:0"><input type="checkbox" id="uiBg"> zufälliges Hintergrundbild (picsum.photos)</label>
+  <div class="row" style="margin-top:8px"><label>Neues Bild</label><select id="uiChg"><option value="0">bei jedem Seitenaufruf</option><option value="60">stündlich</option><option value="1440">täglich</option></select></div>
+  <div class="row"><label>Unschärfe</label><select id="uiBlur"><option value="0">aus</option><option value="2">leicht</option><option value="5">stark</option></select></div>
+  <div class="row"><label>schwarz-weiß</label><input type="checkbox" id="uiGray"></div>
+  <div class="rng"><div class="hd"><span>Transparenz</span><span class="v" id="uiTrV"></span></div><input type="range" id="uiTr" min="0" max="100" step="5"></div>
+  <div class="btns" style="flex-wrap:wrap;align-items:center"><button id="uiNext">Anderes Bild</button><label class="ck" style="margin:0"><input type="checkbox" id="uiPin"> dieses Bild dauerhaft verwenden</label></div>
+  <div class="hint">Das Bild lädt dein Browser direkt von picsum.photos – dafür braucht er Internet, das Bedienteil selbst lädt nichts. Ohne Internet bleibt der normale Hintergrund. „Stündlich“/„täglich“ zeigt auf allen Geräten dasselbe Bild. Gilt für alle Browser.</div>
+</details>
 </div>
 <div class="stack">
+<details class="card" id="fwcard"><summary><h2>Firmware</h2></summary>
+  <div class="kv" id="ouInfo"><span>Installiert</span><span>–</span></div>
+  <div class="btns" style="flex-wrap:wrap;align-items:center"><button id="ouChk">Jetzt prüfen</button><button class="pri" id="ouInst" style="display:none"></button>
+    <a id="ouRel" target="_blank" rel="noopener" style="color:var(--dim);font-size:13px;margin-left:4px">Was ist neu?</a></div>
+  <label class="ck"><input type="checkbox" id="ouDaily"> einmal am Tag nach neuer Version schauen</label>
+  <div class="msg" id="oumsg"></div>
+  <div class="hint">Lädt die Firmware des Bedienteils aus den GitHub-Releases und prüft sie (HTTPS, Größe, SHA-256), bevor sie aktiviert wird. Das Radio stoppt dafür kurz, danach startet das Bedienteil neu. Die DSPi selbst wird weiterhin per USB am PC aktualisiert.</div>
+</details>
+
 <details class="card" id="dispcard"><summary><h2>Display</h2></summary>
   <div class="rng"><div class="hd"><span>Helligkeit</span><span class="v" id="v-bright"></span></div>
     <input type="range" data-k="bright" min="10" max="100" step="10" data-u="%" data-set="change"></div>
@@ -306,6 +332,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 <details class="card" id="statcard"><summary><h2>Status</h2></summary>
   <div class="kv" id="status"></div>
 </details>
+
 </div>
 </div>
 </main>
@@ -393,7 +420,7 @@ function renderConfig(c){
   if(n.ap&&location.hash!=='#einstellungen')location.hash='einstellungen';
   // Status
   const st=c.status;
-  $('status').innerHTML=kv([['Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min']]);
+  $('status').innerHTML=kv([['Bedienteil',st.bt||'–'],['DSPi-Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min']]);
 }
 function kv(rows){return rows.map(r=>'<span>'+r[0]+'</span><span>'+esc(String(r[1]))+'</span>').join('')}
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -692,6 +719,52 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
 function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('dot').classList.remove('on');$('hdr').textContent='Bedienteil nicht erreichbar'}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
+// ---- Hintergrundbild (wie Statusdisplay app.js) ----
+let BG=null,bgSalt='',bgCur='';
+function bgUrl(c){const d=devicePixelRatio||1,w=Math.min(2560,Math.round(innerWidth*d)),h=Math.min(1600,Math.round(innerHeight*d));
+  const seed=c.pin?c.pin:c.change>0&&!bgSalt?'sd'+Math.floor(Date.now()/(c.change*60000)):'r'+(bgSalt||Math.random().toString(36).slice(2));
+  bgCur=seed;const q=[];if(c.gray)q.push('grayscale');if(+c.blur)q.push('blur='+c.blur);
+  return `https://picsum.photos/seed/${seed}/${w}/${h}`+(q.length?'?'+q.join('&'):'')}
+function bgTrans(t){t=Math.max(0,Math.min(100,+t||0))/100;const r=document.documentElement.style;
+  r.setProperty('--bgdim',(.88-.78*t).toFixed(3));r.setProperty('--cardA',(.96-.42*t).toFixed(3))}
+function bgApply(c){BG=c||BG;const b=document.body;if(!BG||!BG.bg){b.classList.remove('hasbg');return}
+  bgTrans(BG.trans??30);const u=bgUrl(BG),im=new Image();
+  im.onload=()=>{document.documentElement.style.setProperty('--bgimg',`url("${u}")`);b.classList.remove('hasbg');void b.offsetWidth;b.classList.add('hasbg')};im.src=u}
+function uiUpd(){const on=$('uiBg').checked;['uiBlur','uiGray','uiNext','uiTr','uiPin'].forEach(k=>$(k).disabled=!on);$('uiChg').disabled=!on||$('uiPin').checked}
+function uiForm(){return{bg:$('uiBg').checked,change:+$('uiChg').value,blur:+$('uiBlur').value,gray:$('uiGray').checked,trans:+$('uiTr').value,pin:$('uiPin').checked?bgCur:''}}
+function uiSave(){const c=uiForm(),b=new URLSearchParams({bg:c.bg?1:0,change:c.change,blur:c.blur,gray:c.gray?1:0,trans:c.trans,pin:c.pin});
+  fetch('/api/ui',{method:'POST',body:b}).catch(()=>{});bgApply(c)}
+function uiLoad(){fetch('/api/ui',{cache:'no-store'}).then(r=>r.json()).then(j=>{$('uiBg').checked=j.bg;$('uiChg').value=j.change;$('uiBlur').value=j.blur;$('uiGray').checked=j.gray;
+  $('uiTr').value=j.trans??30;$('uiTrV').textContent=$('uiTr').value+' %';$('uiPin').checked=!!j.pin;uiUpd();bgApply(j)}).catch(()=>{})}
+['uiBg','uiChg','uiBlur','uiGray','uiPin'].forEach(k=>$(k).addEventListener('change',()=>{uiUpd();uiSave()}));
+$('uiTr').addEventListener('input',()=>{$('uiTrV').textContent=$('uiTr').value+' %';bgTrans($('uiTr').value)});
+$('uiTr').addEventListener('change',uiSave);
+$('uiNext').onclick=()=>{bgSalt=Math.random().toString(36).slice(2);$('uiPin').checked=false;uiUpd();uiSave()};
+uiLoad();
+
+// ---- Firmware-Update von GitHub ----
+let OU=null,ouT=0;
+const ago=s=>s==null?'':s<90?'gerade eben':s<5400?'vor '+Math.round(s/60)+' min':s<172800?'vor '+Math.round(s/3600)+' h':'vor '+Math.round(s/86400)+' Tagen';
+function ouLoad(){fetch('/api/online',{cache:'no-store'}).then(r=>r.json()).then(o=>{OU=o;
+  const rows=[['Installiert',o.current]];
+  if(o.checking)rows.push(['GitHub','prüfe …']);
+  else if(o.latest)rows.push(['Neueste',o.latest+(o.newer?'  –  neu ('+(o.size/1048576).toFixed(2)+' MB)':'  –  aktuell')]);
+  if(o.checked_s!=null&&!o.checking)rows.push(['Geprüft',ago(o.checked_s)]);
+  if(o.error)rows.push(['Hinweis',o.error]);
+  if(o.install_error)rows.push(['Update '+(o.install_version||''),o.install_error]);
+  if(!o.repo)rows.push(['Online-Update','aus (FW_REPO leer)']);
+  $('ouInfo').innerHTML=kv(rows);$('ouDaily').checked=!!o.daily;
+  $('ouInst').style.display=o.newer&&!o.installing?'':'none';$('ouInst').textContent='Auf '+(o.latest||'')+' aktualisieren';
+  $('ouRel').href=o.latest?`${o.releases}/tag/v${o.latest}`:o.releases;
+  clearTimeout(ouT);if(o.checking)ouT=setTimeout(ouLoad,1500)}).catch(()=>{})}
+$('ouChk').onclick=()=>fetch('/api/online',{method:'POST',body:new URLSearchParams({action:'check'})}).then(()=>{$('oumsg').textContent='prüfe GitHub …';setTimeout(ouLoad,600)});
+$('ouDaily').onchange=()=>fetch('/api/online',{method:'POST',body:new URLSearchParams({daily:$('ouDaily').checked?1:0})});
+$('ouInst').onclick=()=>{if(!OU||!confirm('Firmware '+OU.latest+' von GitHub laden und installieren? Das Bedienteil startet danach neu (rund eine Minute).'))return;
+  fetch('/api/online',{method:'POST',body:new URLSearchParams({action:'install',version:OU.latest})}).then(r=>r.text()).then(t=>{
+    $('oumsg').textContent='Update auf '+OU.latest+' läuft – Fortschritt am Display, die Seite lädt danach neu …';$('ouInst').style.display='none';
+    setTimeout(()=>location.reload(),70000)}).catch(()=>{$('oumsg').textContent='Fehler beim Senden'})};
+ouLoad();
+
 // ---- Reiter (Navigation im Kopf); Karten eines Reiters sind immer offen ----
 const TABS=['bedienung','eq','designer','einstellungen'];
 function showTab(t){if(!TABS.includes(t))t='bedienung';

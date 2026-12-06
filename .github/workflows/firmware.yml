@@ -1,0 +1,115 @@
+name: Firmware
+
+# Bei jedem Push und Pull Request: Bedienteil-Firmware uebersetzen.
+# Auf main zusaetzlich: gibt es zu FW_VERSION (firmware/DSPi_Bedienteil/config.h) noch kein Release,
+# wird eines angelegt. Das Bedienteil findet es dann unter Einstellungen -> Firmware (Online-Update).
+# Ein neues Release gibt es also einfach durch Hochzaehlen von FW_VERSION.
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CORE: "4.0.0-alpha1"
+  FQBN: "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Boardpaket und Bibliotheken
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_dev_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@$CORE"
+          # Bibliotheken auf getesteten Stand festgenagelt
+          lib=$HOME/Arduino/libraries; mkdir -p "$lib"
+          get() { git clone -q "https://github.com/$1.git" "$lib/$2" && git -C "$lib/$2" checkout -q "$3"; }
+          get lovyan03/LovyanGFX            LovyanGFX           6b09d5c3bec906ad1b4b736ef5bb0060f097cdf9
+          get pschatzmann/arduino-audio-tools arduino-audio-tools 5d3fcbd9c5d80104ce4ae0f58c5b497251a9be37
+          get pschatzmann/arduino-libhelix  arduino-libhelix    1c98fa0739f846d08918a292d959003196ff400e
+          get knolleary/pubsubclient        pubsubclient        4eb0dc703522f687bbe4629b8252b0d71e6771f2
+      - name: Bedienteil uebersetzen
+        run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir out firmware/DSPi_Bedienteil
+      - name: Dateien fuers Release
+        run: |
+          v=$(sed -n 's/^#define FW_VERSION *"\([^"]*\)".*/\1/p' firmware/DSPi_Bedienteil/config.h)
+          n="dspi-bedienteil-$v-tdisplay-s3"
+          pip install --quiet "esptool==4.8.1"
+          boot_app0=$(find ~/.arduino15/packages/esp32/hardware -name boot_app0.bin | head -1)
+          mkdir dist
+          cp out/DSPi_Bedienteil.ino.bin "dist/$n.bin"
+          # Vollbild fuers erste Flashen (Adresse 0x0): Bootloader, Partitionstabelle, OTA-Auswahl, App -
+          # ohne Auffuellen, damit Einstellungen (NVS) und Layouts/Bilder (FFat) erhalten bleiben
+          python -m esptool --chip esp32s3 merge_bin -o "dist/$n-full.bin" \
+            0x0 out/DSPi_Bedienteil.ino.bootloader.bin 0x8000 out/DSPi_Bedienteil.ino.partitions.bin \
+            0xe000 "$boot_app0" 0x10000 out/DSPi_Bedienteil.ino.bin
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gibt es das Release schon?
+        id: v
+        run: |
+          v=$(sed -n 's/^#define FW_VERSION *"\([^"]*\)".*/\1/p' firmware/DSPi_Bedienteil/config.h)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@v4
+        if: steps.v.outputs.new == 'true'
+        with:
+          name: firmware
+          path: dist
+      - name: Release anlegen
+        if: steps.v.outputs.new == 'true'
+        run: |
+          v=${{ steps.v.outputs.version }}
+          cd dist
+          sha256sum *.bin > SHA256SUMS.txt
+          # Liste fuers Online-Update: Datei, Groesse und Pruefsumme
+          python3 - "$v" <<'PY'
+          import hashlib, json, sys
+          v = sys.argv[1]
+          f = f"dspi-bedienteil-{v}-tdisplay-s3.bin"
+          d = open(f, "rb").read()
+          json.dump({"version": v, "files": {"tdisplay-s3": {"file": f, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()}}},
+                    open("release.json", "w"), indent=1)
+          PY
+          cd ..
+          prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
+          {
+            echo "Bedienteil-Firmware $v für LilyGO T-Display S3 (Boardpaket esp32 $CORE). Braucht DSPi-Firmware 1.1.7 oder neuer."
+            echo
+            echo "- \`dspi-bedienteil-$v-tdisplay-s3.bin\`: Update im Webinterface (Einstellungen → Firmware) oder per OTA aus der Arduino IDE"
+            echo "- \`…-full.bin\`: erstes Flashen per USB (esptool, Adresse 0x0), Einstellungen und Layouts bleiben erhalten"
+            echo
+            echo "Änderungen:"
+            if [ -n "$prev" ]; then git log --pretty='- %s' "$prev"..HEAD; else git log --pretty='- %s' -15; fi
+          } > notes.md
+          gh release create "v$v" dist/* --title "Bedienteil $v" --notes-file notes.md --target "$GITHUB_SHA"
