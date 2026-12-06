@@ -53,6 +53,7 @@ Das Bedienteil spricht das neue Steuerprotokoll mit Befehlsseiten und braucht **
 - **UART-Steuerung** an (TX = GP4, RX = GP5, 115200 Baud)
 - **S/PDIF-Eingang** auf **GP13** legen (GP5 ist vom UART belegt), MCK aus
 - Danach **speichern**, sonst gilt die Pin-Änderung nur bis zum Neustart
+- Optional bei der UART-Steuerung **Benachrichtigungen** einschalten: Dann meldet die DSPi Änderungen (Lautstärke am PC, Preset, Eingang) sofort, und das Bedienteil muss weniger abfragen. Ob sie an sind, steht im Webinterface unter Status.
 
 ## Firmware Bedienteil (`firmware/DSPi_Bedienteil`)
 
@@ -88,6 +89,11 @@ Für Entwickler: Der Workflow `.github/workflows/firmware.yml` baut bei jedem Pu
   - Pegelanzeige mit Kanalauswahl und eigener Beschriftung (z. B. `i1:L i2:R o1:HT o2:TT o3:SW`), mehrere Pegelanzeigen pro Layout möglich
   - feste Elemente am Anfang des Layouts (Bilder, Rechtecke, Linien, feste Texte) liegen in einer eigenen Hintergrundebene, dadurch bleiben die Pegel auch mit Vollbild-Hintergrund flüssig
 - **Live-Abbild des Displays** auf der Bedienungsseite: Mausrad oder waagerecht wischen = Lautstärke, Klick = Mute
+- **Effekte** der DSPi (Webinterface, Schalter auch im Display-Menü): Psycho-Bass, Subharmonic-Synth, Röhren-Vorstufe, Stereo-Breite/Übersprechkompensation, Upmixer (RP2350), Crossfeed-Voreinstellung, LG Sound Sync
+- **Limiter** je Ausgang (Schwelle, Release) mit Anzeige der Absenkung im Webinterface und als oranger Balken in der Pegelanzeige
+- **Spektrumanalyse**: neues Designer-Element „Spektrum“ (Terzbänder eines Eingangs oder Ausgangs) und Spektrum hinter der EQ-Kurve
+- **Clip-Anzeige je Kanal** (roter Rahmen am Pegelbalken, im Verlauf mit Kanalnamen), **Preamp je Eingang**, **Namen** von Gerät, Eingängen und Kanälen aus der DSPi
+- **IR-Fernbedienung** über die DSPi: Empfänger (TSOP4838/VS1838B) an einem freien GPIO des RP2350-Zero, Tasten im Webinterface anlernen (Einstellungen → Fernbedienung); funktioniert auch ohne Bedienteil
 - **Verlauf** (Einstellungen): Speicher, WLAN, Radio-Puffer, DSPi-CPU/Temperatur/USB-Puffer und Clips über 24 h bzw. 7 Tage, dazu der Grund des letzten Neustarts
 - **MQTT** (z. B. ioBroker), Startanimation
 - **Firmware-Update** direkt aus den GitHub-Releases (Einstellungen → Firmware) oder per OTA aus der Arduino IDE

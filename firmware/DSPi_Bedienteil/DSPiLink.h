@@ -62,6 +62,62 @@ constexpr Cmd MEAS_SIGGEN_CONFIG  = 0x0940;  // GS 36
 constexpr Cmd MEAS_SIGGEN_STATUS  = 0x0941;  // G 16, [1] = Zustand (0 = idle)
 constexpr Cmd MEAS_SIGGEN_START   = 0x0948;  // S0
 constexpr Cmd MEAS_SIGGEN_STOP    = 0x0949;  // S0
+constexpr Cmd MEAS_CLIP_FLAGS     = 0x0911;  // G 4, latched, bit k = Kanal k
+constexpr Cmd MEAS_CLIP_CLEAR     = 0x0912;  // S0
+constexpr Cmd MEAS_RTA_CONFIG     = 0x0920;  // GS 12
+constexpr Cmd MEAS_RTA_CAPS       = 0x0921;  // G 16
+constexpr Cmd MEAS_RTA_BAND_CENTRES = 0x0922;// G var, wValue = Abschnitt (32 Baender)
+constexpr Cmd MEAS_RTA_BANDS      = 0x0923;  // G 82, wValue = Kanal am Abgriff
+constexpr Cmd MEAS_RTA_STATUS     = 0x0925;  // G 24
+// Namen
+constexpr Cmd SYS_DEVICE_NAME     = 0x0124;  // GS 32
+constexpr Cmd INPUT_SOURCE_NAME   = 0x0312;  // GS 32, wValue = Quelle
+constexpr Cmd ROUTE_CHANNEL_NAME  = 0x0531;  // GS 32, wValue = Kanal
+// LG Sound Sync
+constexpr Cmd INPUT_LG_ENABLE     = 0x0350;  // GS 1
+constexpr Cmd INPUT_LG_STATUS     = 0x0351;  // G 16
+// Limiter (f32, wValue = Ausgang, 0xFF = alle beim SET)
+constexpr Cmd DYN_LIMITER_ENABLE  = 0x0710;
+constexpr Cmd DYN_LIMITER_THRESHOLD = 0x0711;
+constexpr Cmd DYN_LIMITER_RELEASE = 0x0712;
+constexpr Cmd DYN_LIMITER_LINK    = 0x0713;
+constexpr Cmd DYN_LIMITER_METERS  = 0x0718;  // G var, u16 je Ausgang in 0,01 dB
+// Effekte
+constexpr Cmd FX_CROSSFEED_PRESET = 0x0811;  // GS 1
+constexpr Cmd FX_SUBHARM_ENABLE   = 0x0820;  // u8
+constexpr Cmd FX_SUBHARM_LOW      = 0x0821;  // f32 dB
+constexpr Cmd FX_SUBHARM_HIGH     = 0x0822;
+constexpr Cmd FX_SUBHARM_TOP      = 0x0823;
+constexpr Cmd FX_SUBHARM_BOOST    = 0x0824;
+constexpr Cmd FX_PSYBASS_ENABLE   = 0x0840;  // u8
+constexpr Cmd FX_PSYBASS_CUTOFF   = 0x0841;  // f32 Hz
+constexpr Cmd FX_PSYBASS_HARMONICS= 0x0842;  // f32 dB
+constexpr Cmd FX_PSYBASS_DRIVE    = 0x0843;
+constexpr Cmd FX_PSYBASS_CHARACTER= 0x0844;  // f32 %
+constexpr Cmd FX_PSYBASS_ORIGINAL = 0x0845;
+constexpr Cmd FX_TUBE_ENABLE      = 0x0860;  // f32 (!)
+constexpr Cmd FX_TUBE_TYPE        = 0x0862;  // f32
+constexpr Cmd FX_TUBE_DRIVE       = 0x0863;
+constexpr Cmd FX_TUBE_MIX         = 0x086C;
+constexpr Cmd FX_UPMIX_STATUS     = 0x0881;  // G 32
+constexpr Cmd FX_UPMIX_ENABLE     = 0x0890;  // f32, wValue = Profil
+constexpr Cmd FX_UPMIX_CENTER_MODE= 0x0891;
+constexpr Cmd FX_UPMIX_SURROUND_MODE = 0x0892;
+constexpr Cmd FX_UPMIX_STRENGTH   = 0x0893;
+constexpr Cmd FX_SPATIAL_ENABLE   = 0x08B1;  // u8
+constexpr Cmd FX_SPATIAL_MODE     = 0x08B2;  // u8
+constexpr Cmd FX_SPATIAL_WIDTH    = 0x08B4;  // f32 %
+constexpr Cmd FX_SPATIAL_BASS_WIDTH = 0x08B5;
+// Control Surfaces (IR-Fernbedienung)
+constexpr Cmd CS_STATUS           = 0x0A12;  // G 41
+constexpr Cmd CS_SAVE             = 0x0A18;  // S0
+constexpr Cmd CS_BINDING          = 0x0A20;  // GS 24, wValue = Slot
+constexpr Cmd CS_IR_CMD           = 0x0A30;  // GS 16, wValue = Unterplatz
+constexpr Cmd CS_IR_LEARN_STATUS  = 0x0A31;  // G 8
+constexpr Cmd CS_IR_LEARN_ARM     = 0x0A32;  // S0
+constexpr Cmd CS_IR_LEARN_CANCEL  = 0x0A33;  // S0
+// Steuerschnittstellen
+constexpr Cmd XPORT_UART_CONFIG   = 0x0B10;  // G 8, [3] = Benachrichtigungen an
 
 // Alte Namen, damit der Sketch lesbar bleibt (GET und SET sind jetzt derselbe Befehl)
 constexpr Cmd REQ_SET_MASTER_VOLUME = ROUTE_MASTER_VOLUME, REQ_GET_MASTER_VOLUME = ROUTE_MASTER_VOLUME;
@@ -86,6 +142,7 @@ constexpr Cmd REQ_SIGGEN_SET_CONFIG = MEAS_SIGGEN_CONFIG;
 constexpr Cmd REQ_SIGGEN_GET_STATUS = MEAS_SIGGEN_STATUS;
 constexpr Cmd REQ_GET_BUFFER_STATS  = SYS_BUFFER_STATS;
 
+constexpr uint16_t MAX_REPLY = 256;   // groesste GET-Antwort ab 1.1.7 (UART)
 constexpr uint8_t TYPE_SET = 0x01, TYPE_GET = 0x02, TYPE_NOTIFY = 0x40,
                   TYPE_SET_RESP = 0x81, TYPE_GET_RESP = 0x82;
 
@@ -192,8 +249,67 @@ class Link {
   int lastStatus = ST_OK;
   Cmd lastCmd = 0;
 
+  // ---- Benachrichtigungen (Typ 0x40, wenn in der DSPi fuer UART eingeschaltet) ----
+  // Werden beim Lesen von Antworten und mit pump() eingesammelt und hier zwischengespeichert;
+  // ausgewertet werden sie ausserhalb (popNotify), damit dabei neue Anfragen erlaubt sind.
+  struct Notify { uint8_t len; uint8_t d[64]; };
+  static constexpr int NQ = 8;
+  uint32_t notifyCount = 0, notifyDropped = 0;
+  bool popNotify(Notify& n) {
+    if (nqHead == nqTail) return false;
+    n = nq[nqTail]; nqTail = (nqTail + 1) % NQ; return true;
+  }
+  // Liest wartende Bytes ohne zu blockieren (fuer Benachrichtigungen zwischen den Anfragen)
+  void pump() {
+    while (io.available()) { int c = io.read(); if (c < 0) break; feed((uint8_t)c); }
+  }
+
  private:
   Stream& io;
+  Notify nq[NQ];
+  uint8_t nqHead = 0, nqTail = 0;
+  // Frame-Empfang als Zustandsautomat: A5 type status lenL lenH payload crcL crcH
+  uint8_t rxState = 0, rxType = 0, rxStatus = 0, rxHdr[4];
+  uint16_t rxLen = 0, rxPos = 0, rxCrc = 0, rxCrcIn = 0;
+  uint8_t rxBuf[MAX_REPLY];
+  // fertiger Antwort-Frame fuer readResponse
+  bool respReady = false; uint8_t respType = 0, respStatus = 0; uint16_t respLen = 0; bool respBadCrc = false, respTooLong = false;
+
+  void queueNotify(const uint8_t* p, uint16_t len) {
+    notifyCount++;
+    uint8_t nh = (nqHead + 1) % NQ;
+    if (nh == nqTail) { notifyDropped++; return; }
+    nq[nqHead].len = len > 64 ? 64 : len;
+    memcpy(nq[nqHead].d, p, nq[nqHead].len);
+    nqHead = nh;
+  }
+  void feed(uint8_t b) {
+    switch (rxState) {
+      case 0: if (b == 0xA5) { rxState = 1; rxPos = 0; } return;
+      case 1:  // Kopf: type, status, lenL, lenH
+        rxHdr[rxPos++] = b;
+        if (rxPos < 4) return;
+        rxType = rxHdr[0]; rxStatus = rxHdr[1]; rxLen = rxHdr[2] | (rxHdr[3] << 8);
+        if (rxType != TYPE_NOTIFY && rxType != TYPE_SET_RESP && rxType != TYPE_GET_RESP) { rxState = 0; return; }
+        if (rxLen > 4096) { rxState = 0; return; }
+        rxCrc = 0xFFFF; for (int i = 0; i < 4; i++) rxCrc = crc16_update(rxCrc, rxHdr[i]);
+        rxPos = 0; rxState = rxLen ? 2 : 3; return;
+      case 2:  // Nutzdaten
+        rxCrc = crc16_update(rxCrc, b);
+        if (rxPos < MAX_REPLY) rxBuf[rxPos] = b;
+        if (++rxPos >= rxLen) { rxPos = 0; rxState = 3; }
+        return;
+      case 3: rxCrcIn = b; rxState = 4; return;
+      case 4: {
+        rxCrcIn |= (uint16_t)b << 8; rxState = 0;
+        bool ok = rxCrcIn == rxCrc;
+        if (rxType == TYPE_NOTIFY) { if (ok && rxLen <= MAX_REPLY) queueNotify(rxBuf, rxLen); return; }
+        respReady = true; respType = rxType; respStatus = rxStatus; respBadCrc = !ok;
+        respTooLong = rxLen > MAX_REPLY; respLen = respTooLong ? MAX_REPLY : rxLen;
+        return;
+      }
+    }
+  }
 
   int transact(uint8_t type, Cmd cmd, uint16_t wVal, uint16_t wLen,
                const uint8_t* payload, uint16_t plen,
@@ -201,11 +317,12 @@ class Link {
     if (!isProbe && proto != PROTO_PAGED) return ST_NOT_PROBED;
     if ((cmd >> 8) == 0) return VC_ERR_UNKNOWN;   // Page 0 gibt es nicht (verkuerzte ID?)
     uint8_t frame[9 + 64 + 2];
-    if (plen > 64 || (type == TYPE_GET && wLen > 64)) return ST_OVERSIZE;
+    if (plen > 64 || (type == TYPE_GET && wLen > MAX_REPLY)) return ST_OVERSIZE;
     size_t n = buildFrame(frame, type, cmd, wVal, wLen, payload, plen);
     int st = ST_TIMEOUT;
     for (uint8_t attempt = 0; attempt <= retries; attempt++) {
-      while (io.available()) io.read();  // Reste/Notifications verwerfen
+      pump();                            // wartende Benachrichtigungen einsammeln
+      rxState = 0; respReady = false;    // halbe Frames verwerfen
       io.write(frame, n);
       io.flush();
       st = readResponse(type | 0x80, out, cap, outLen);
@@ -220,41 +337,25 @@ class Link {
     return st;
   }
 
-  bool readByte(uint8_t& b, uint32_t deadline) {
-    while ((int32_t)(deadline - millis()) > 0) {
-      int c = io.read();
-      if (c >= 0) { b = (uint8_t)c; return true; }
-      yield();
-    }
-    return false;
-  }
-
   int readResponse(uint8_t wantType, uint8_t* out, uint16_t cap, uint16_t* outLen) {
     uint32_t deadline = millis() + timeoutMs;
     if (outLen) *outLen = 0;
     for (;;) {
-      uint8_t b;
-      do { if (!readByte(b, deadline)) return ST_TIMEOUT; } while (b != 0xA5);
-      uint8_t hdr[4];  // type, status, lenL, lenH
-      for (int i = 0; i < 4; i++) if (!readByte(hdr[i], deadline)) return ST_TIMEOUT;
-      uint16_t len = hdr[2] | (hdr[3] << 8);
-      uint16_t crc = 0xFFFF;
-      for (int i = 0; i < 4; i++) crc = crc16_update(crc, hdr[i]);
-      bool mine = (hdr[0] == wantType);
-      if (!mine && hdr[0] != TYPE_NOTIFY) continue;  // Rauschen -> neu synchronisieren
-      if (len > 4096) continue;
-      for (uint16_t i = 0; i < len; i++) {
-        if (!readByte(b, deadline)) return ST_TIMEOUT;
-        crc = crc16_update(crc, b);
-        if (mine && out && i < cap) out[i] = b;
+      while (io.available()) {
+        int c = io.read(); if (c < 0) break;
+        feed((uint8_t)c);
+        if (!respReady) continue;
+        respReady = false;
+        if (respType != wantType) continue;          // fremde Antwort -> weiter warten
+        if (respBadCrc) return ST_BAD_CRC_RX;
+        uint16_t n = respLen > cap ? cap : respLen;
+        if (out && n) memcpy(out, rxBuf, n);
+        if (outLen) *outLen = n;
+        if ((respLen > cap || respTooLong) && respStatus == ST_OK) return ST_TOO_LONG;
+        return respStatus;
       }
-      uint8_t c0, c1;
-      if (!readByte(c0, deadline) || !readByte(c1, deadline)) return ST_TIMEOUT;
-      if (!mine) continue;  // Notification-Frame ueberspringen
-      if ((uint16_t)(c0 | (c1 << 8)) != crc) return ST_BAD_CRC_RX;
-      if (outLen) *outLen = len > cap ? cap : len;
-      if (len > cap && hdr[1] == ST_OK) return ST_TOO_LONG;
-      return hdr[1];
+      if ((int32_t)(deadline - millis()) <= 0) return ST_TIMEOUT;
+      yield();
     }
   }
 };

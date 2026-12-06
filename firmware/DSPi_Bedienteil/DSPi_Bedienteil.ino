@@ -229,6 +229,22 @@ struct ChLvl { float lvl = -48.0f, hold = -48.0f; uint32_t holdT = 0; };
 ChLvl chl[MAX_CH];
 uint16_t histClips = 0;      // Clip-Ereignisse fuer den Verlauf
 int numInputs() { int n = numChannels - st.numOutputs; return n < 2 ? 2 : n; }
+// ---- Zustand der Erweiterungen (Funktionen in Erweiterungen.ino) ----
+char devName[32] = "";
+char srcNames[7][32];
+char chNames[MAX_CH][32];
+bool notifyOn = false;          // laut XPORT.UART_CONFIG eingeschaltet
+uint32_t notifyLast = 0;        // millis() der letzten Benachrichtigung
+int16_t notifySeq = -1;
+bool fxChanged = false;         // Effekt-/Limiter-Werte haben sich geaendert (Web neu laden)
+uint8_t irLearnState = 0, irLearnProto = 0; uint32_t irLearnCode = 0;
+uint32_t chClipAt[MAX_CH];      // millis() des letzten Clips je Kanal
+uint32_t histClipMask = 0;      // Kanaele mit Clip seit dem letzten Verlaufspunkt
+uint16_t limMask = 0;           // Ausgaenge mit eingeschaltetem Limiter
+float limGR[16];                // aktuelle Absenkung je Ausgang in dB
+uint32_t limLastPoll = 0;
+uint16_t rtaCentre[RTA_BANDS];  // Mittenfrequenzen der Terzbaender (Hz)
+bool rtaCentresOk = false;
 
 void buildMeters() {
   numMeters = 0;
@@ -241,11 +257,11 @@ void buildMeters() {
     m.ch = ch; strncpy(m.label, lbl, 2); m.label[2] = 0;
     m.lvl = m.hold = METER_FLOOR_DB; m.holdT = 0;
   };
-  add(0, "L"); add(1, "R");
+  add(0, chName(0) ? chName(0) : "L"); add(1, chName(1) ? chName(1) : "R");
   for (int o = 0; o < st.numOutputs; o++) {
     if (!(st.outEnabled & (1u << o))) continue;
     char l[3]; snprintf(l, sizeof l, "%d", o + 1);
-    add(nIn + o, l);
+    add(nIn + o, chName(nIn + o) ? chName(nIn + o) : l);
   }
 }
 
@@ -259,6 +275,7 @@ void pollMeters() {
   if (ch < 2) return;
   if (ch != numChannels) { numChannels = ch; buildMeters(); }
   st.cpu0 = b[ch * 2]; st.cpu1 = b[ch * 2 + 1];
+  if (n >= ch * 2 + 6) { uint32_t cf; memcpy(&cf, b + ch * 2 + 2, 4); clipFlags(cf, now); }   // gemerkte Clips je Kanal
   static uint32_t prev = 0;
   float dt = prev ? (now - prev) / 1000.0f : 0.04f;
   if (dt > 0.5f) dt = 0.5f;
@@ -360,7 +377,7 @@ void pollSource() {
   uint8_t src = 0, b[16]; uint16_t n = 0;
   if (dspiLink.getU8(dspi::REQ_GET_INPUT_SOURCE, 0, &src) != dspi::ST_OK) return;
   st.srcIdx = src;
-  const char* name = src < 7 ? names[src] : "?";
+  const char* name = srcName(src) ? srcName(src) : src < 7 ? names[src] : "?";
   uint32_t rate = 0;
   if (dspiLink.get(dspi::SYS_SYSTEM_STATUS, 0, b, 16, &n) == dspi::ST_OK && n >= 8) memcpy(&rate, b + 4, 4);
   char rs[12];
@@ -405,7 +422,10 @@ bool connectDspi() {
   else      snprintf(st.fw, sizeof st.fw, "%s v%u.%u.%u", p[0] ? "RP2350" : "RP2040", p[1], p[4], p[5]);
   st.numOutputs = p[3];
   readPresetInfo();
+  readNames();          // vor readOutputs: Beschriftung der Pegel
   readOutputs();
+  readNotifyCfg();
+  limReadConfig();
   pollSource();
   return true;
 }
@@ -805,7 +825,7 @@ void readStatusInfo() {
 // Werte: 0 RAM intern frei kB, 1 groesster Block kB, 2 PSRAM frei kB, 3 WLAN dBm, 4 Radio-Puffer %,
 //        5 DSPi CPU0 %, 6 CPU1 %, 7 Temperatur x10, 8 USB-Puffer %, 9 Clip-Ereignisse
 constexpr int16_t HIST_NONE = INT16_MIN;
-constexpr uint8_t HIST_MODE[HIST_NV] = {0, 0, 0, 1, 0, 1, 1, 1, 0, 2};   // 0 Minimum, 1 Mittel, 2 Summe
+constexpr uint8_t HIST_MODE[HIST_NV] = {0, 0, 0, 1, 0, 1, 1, 1, 0, 2, 3, 3};   // 0 Minimum, 1 Mittel, 2 Summe, 3 Bits (ODER)
 HistRing histDay, histWeek;
 HistAcc accMin, accTen;
 uint32_t histLastSample = 0;
@@ -816,14 +836,16 @@ void histAccReset(HistAcc& a) { memset(&a, 0, sizeof a); for (int i = 0; i < HIS
 void histAccAdd(HistAcc& a, const int16_t* v) {
   for (int i = 0; i < HIST_NV; i++) {
     if (v[i] == HIST_NONE) continue;
+    if (HIST_MODE[i] == 3) { a.sum[i] |= (uint16_t)v[i]; a.cnt[i]++; continue; }
     a.sum[i] += v[i]; a.cnt[i]++;
     if (v[i] < a.mn[i]) a.mn[i] = v[i];
   }
 }
 void histAccOut(const HistAcc& a, int16_t* out) {
   for (int i = 0; i < HIST_NV; i++) {
-    if (!a.cnt[i]) { out[i] = HIST_MODE[i] == 2 ? 0 : HIST_NONE; continue; }
-    out[i] = HIST_MODE[i] == 0 ? a.mn[i] : HIST_MODE[i] == 1 ? (int16_t)(a.sum[i] / a.cnt[i]) : (int16_t)constrain(a.sum[i], 0, 32767);
+    if (!a.cnt[i]) { out[i] = HIST_MODE[i] >= 2 ? 0 : HIST_NONE; continue; }
+    out[i] = HIST_MODE[i] == 0 ? a.mn[i] : HIST_MODE[i] == 1 ? (int16_t)(a.sum[i] / a.cnt[i])
+           : HIST_MODE[i] == 3 ? (int16_t)(uint16_t)a.sum[i] : (int16_t)constrain(a.sum[i], 0, 32767);
   }
 }
 bool histAlloc(HistRing& r, int cap, uint16_t step) {
@@ -861,6 +883,7 @@ void histSample(uint32_t now) {
     if (dspiLink.get(dspi::SYS_BUFFER_STATS, 0, b, 44, &n) == dspi::ST_OK && n >= 8) v[8] = b[7];
   }
   v[9] = histClips - histClipsSeen; histClipsSeen = histClips;
+  v[10] = (int16_t)(histClipMask & 0xFFFF); v[11] = (int16_t)(histClipMask >> 16); histClipMask = 0;   // welche Kanaele
   histAccAdd(accMin, v);
   if (first || now - histDay.lastPush >= 60000) {
     int16_t m[HIST_NV]; histAccOut(accMin, m); histAccReset(accMin);
@@ -1015,6 +1038,12 @@ void buildPage() {
       dspiToggle("Crossfeed", dspi::REQ_GET_CROSSFEED, dspi::REQ_SET_CROSSFEED);
       dspiToggle("EQ-Bypass", dspi::REQ_GET_BYPASS,    dspi::REQ_SET_BYPASS);
       dspiFloat ("Preamp",    dspi::REQ_GET_PREAMP,    dspi::REQ_SET_PREAMP, 0, -30, 12, 0.5f, "dB");
+      dspiToggle("Psycho-Bass",  dspi::FX_PSYBASS_ENABLE, dspi::FX_PSYBASS_ENABLE);
+      dspiToggle("Subharmonic",  dspi::FX_SUBHARM_ENABLE, dspi::FX_SUBHARM_ENABLE);
+      dspiToggle("Roehre",       dspi::FX_TUBE_ENABLE,    dspi::FX_TUBE_ENABLE).f32 = true;
+      dspiToggle("Stereo-Breite",dspi::FX_SPATIAL_ENABLE, dspi::FX_SPATIAL_ENABLE);
+      if (st.platform == 1) dspiToggle("Upmixer", dspi::FX_UPMIX_ENABLE, dspi::FX_UPMIX_ENABLE).f32 = true;
+      dspiToggle("LG Sound Sync",dspi::INPUT_LG_ENABLE,   dspi::INPUT_LG_ENABLE);
       addItem("Zurueck", K_BACK);
       break;
     case P_OUTPUTS:
@@ -1113,6 +1142,9 @@ void readPageValues() {
     if (it.kind == K_FLOAT) {
       float f; it.ok = dspiLink.getFloat(it.getReq, it.wVal, &f) == dspi::ST_OK;
       if (it.ok) it.val = f;
+    } else if (it.f32) {
+      float f; it.ok = dspiLink.getFloat(it.getReq, it.wVal, &f) == dspi::ST_OK;
+      if (it.ok) it.val = f != 0;
     } else {
       uint8_t u; it.ok = dspiLink.getU8(it.getReq, it.wVal, &u) == dspi::ST_OK;
       if (it.ok) it.val = u;
@@ -1125,6 +1157,8 @@ void sendItem(Item& it) {
   if (!it.setReq) return;
   if (it.kind == K_FLOAT) {
     setDspiFloat(it.setReq, it.wVal, it.val);
+  } else if (it.f32) {
+    dspiLink.setFloat(it.setReq, it.wVal, it.val ? 1.0f : 0.0f);
   } else {
     uint8_t u = (uint8_t)it.val;
     dspiLink.set(it.setReq, it.wVal, &u, 1);
@@ -1401,8 +1435,9 @@ bool handleCommand(const char* key, const char* val) {
 
 // ----- Web: Zustand (schnell, alle 300 ms) -----
 void sendState() {
-  static char buf[3072];
-  Json j(buf, sizeof buf);
+  static char* buf = (char*)ps_malloc(6144);   // im PSRAM: internes RAM wird fuer HTTPS gebraucht
+  if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
+  Json j(buf, 6144);
   float shown = isnan(volTarget) ? st.volume : volTarget;
   j.add("{");
   j.boolean("online", st.online);
@@ -1445,7 +1480,12 @@ void sendState() {
   // Pegel: alle Kanaele [Pegel, Spitze] (Eingaenge, dann Ausgaenge) und die Standardauswahl der Anzeige
   j.add("\"nIn\":%d,\"nOut\":%u,\"ch\":[", numChannels ? numInputs() : 2, st.numOutputs);
   for (int c = 0; c < numChannels && c < MAX_CH; c++) j.add("%s[%.1f,%.1f]", c ? "," : "", chl[c].lvl, chl[c].hold);
-  j.add("],\"meters\":[");
+  j.add("],\"gr\":[");
+  for (int o = 0; o < st.numOutputs && o < 16; o++) j.add("%s%.1f", o ? "," : "", limGR[o]);
+  { uint32_t cm = 0, now = millis(); for (int c = 0; c < MAX_CH; c++) if (chClipped(c, now)) cm |= 1u << c; j.add("],\"clipCh\":%lu,", (unsigned long)cm); }
+  jsonRta(j);
+  j.str("dev", devName);
+  j.add("\"meters\":[");
   for (int i = 0; i < numMeters; i++) j.add("%s{\"c\":%u,\"l\":\"%s\"}", i ? "," : "", meters[i].ch, meters[i].label);
   j.add("]}");
   web.sendHeader("Cache-Control", "no-store");
@@ -1454,8 +1494,9 @@ void sendState() {
 
 // ----- Web: alle Einstellungen (beim Laden und alle paar Sekunden) -----
 void sendConfig() {
-  static char buf[6144];
-  Json j(buf, sizeof buf);
+  static char* buf = (char*)ps_malloc(6144);   // im PSRAM: internes RAM wird fuer HTTPS gebraucht
+  if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
+  Json j(buf, 6144);
   float f; uint8_t u;
   j.add("{");
   if (st.online) {
@@ -1495,12 +1536,25 @@ void sendConfig() {
   j.add("],");
   {
     int nIn = numInputChannels();
-    j.add("\"fs\":%lu,\"eqch\":[{\"ch\":0,\"name\":\"Eingang L\"},{\"ch\":1,\"name\":\"Eingang R\"}",
-          (unsigned long)(sinfo.rate ? sinfo.rate : 48000));
+    // Kanalnamen aus der DSPi ("Ausgang 3 – Hochton"), sonst Nummern
+    char e0[40], e1[40], en[40];
+    jsonEscape(e0, sizeof e0, chName(0) ? chName(0) : ""); jsonEscape(e1, sizeof e1, chName(1) ? chName(1) : "");
+    j.add("\"fs\":%lu,\"eqch\":[{\"ch\":0,\"name\":\"Eingang L%s%s\"},{\"ch\":1,\"name\":\"Eingang R%s%s\"}",
+          (unsigned long)(sinfo.rate ? sinfo.rate : 48000), e0[0] ? " – " : "", e0, e1[0] ? " – " : "", e1);
     for (int o = 0; o < st.numOutputs && o < 16; o++)
-      if (st.outEnabled & (1u << o)) j.add(",{\"ch\":%d,\"name\":\"Ausgang %d\",\"out\":%d}", nIn + o, o + 1, o + 1);
+      if (st.outEnabled & (1u << o)) {
+        jsonEscape(en, sizeof en, chName(nIn + o) ? chName(nIn + o) : "");
+        j.add(",{\"ch\":%d,\"name\":\"Ausgang %d%s%s\",\"out\":%d}", nIn + o, o + 1, en[0] ? " – " : "", en, o + 1);
+      }
+    j.add("],\"chNames\":[");
+    for (int c = 0; c < numChannels && c < MAX_CH; c++) { jsonEscape(en, sizeof en, chNames[c]); j.add("%s\"%s\"", c ? "," : "", en); }
+    j.add("],\"srcNames\":[");
+    for (int c = 0; c < 7; c++) { jsonEscape(en, sizeof en, srcNames[c]); j.add("%s\"%s\"", c ? "," : "", en); }
     j.add("],");
+    if (rtaCentresOk) { j.add("\"rtaF\":["); for (int i = 0; i < RTA_BANDS; i++) j.add("%s%u", i ? "," : "", rtaCentre[i]); j.add("],"); }
   }
+  j.boolean("notify", notifyOn);
+  j.add("\"notifyCount\":%lu,\"volNoun\":%d,", (unsigned long)dspiLink.notifyCount, USE_MASTER_VOLUME ? 1 : 0);
   j.add("\"radio\":{");
   j.boolean("auto", radioP.autoIn());
   j.add("\"gain\":%.1f,", radioP.gainDbValue());
@@ -1553,8 +1607,9 @@ void sendScan() {
   int16_t n = WiFi.scanComplete();
   if (n == WIFI_SCAN_FAILED) { WiFi.scanNetworks(true); n = WIFI_SCAN_RUNNING; }
   if (n == WIFI_SCAN_RUNNING) { web.send(200, "application/json", "{\"scanning\":true}"); return; }
-  static char buf[2048];
-  Json j(buf, sizeof buf);
+  static char* buf = (char*)ps_malloc(2048);   // im PSRAM: internes RAM wird fuer HTTPS gebraucht
+  if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
+  Json j(buf, 2048);
   j.add("{\"scanning\":false,\"nets\":[");
   int shown = 0;
   for (int i = 0; i < n && shown < 20; i++) {
@@ -1608,8 +1663,9 @@ void eqBandJson(Json& j, uint8_t ch, uint8_t band, bool comma) {
 }
 
 void sendEq() {
-  static char buf[3072];
-  Json j(buf, sizeof buf);
+  static char* buf = (char*)ps_malloc(3072);   // im PSRAM: internes RAM wird fuer HTTPS gebraucht
+  if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
+  Json j(buf, 3072);
   int ch = web.arg("ch").toInt();
   int nIn = numInputChannels();
   if (!st.online || ch < 0 || ch >= nIn + st.numOutputs) { web.send(400, "text/plain", "ungueltiger Kanal"); return; }
@@ -1692,8 +1748,9 @@ void saveUiCfg() {
 }
 
 void sendOnline() {
-  static char buf[768];
-  Json j(buf, sizeof buf);
+  static char* buf = (char*)ps_malloc(768);   // im PSRAM: internes RAM wird fuer HTTPS gebraucht
+  if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
+  Json j(buf, 768);
   const oupd::ReleaseInfo& r = fwUpd.info();
   j.add("{");
   j.str("repo", FW_REPO);
@@ -1924,6 +1981,7 @@ void setupWeb() {
   // ---- Firmware-Update von GitHub ----
   web.on("/api/online", HTTP_GET, []() { markWeb(); sendOnline(); });
   web.on("/api/history", HTTP_GET, []() { markWeb(); sendHistory(); });
+  setupWebExtras();
   web.on("/api/online", HTTP_POST, []() {
     markWeb();
     String a = web.arg("action");
@@ -2522,6 +2580,7 @@ int meterList(const char* spec, MSel* out, int max) {
       if (o ? (x > st.numOutputs || c >= numChannels) : x > nIn) continue;
       out[n].ch = c; out[n].out = o;
       if (lbl[0] && a == b) strlcpy(out[n].label, lbl, sizeof out[n].label);
+      else if (chName(c)) strlcpy(out[n].label, chName(c), sizeof out[n].label);
       else if (o) snprintf(out[n].label, sizeof out[n].label, "%d", x);
       else snprintf(out[n].label, sizeof out[n].label, "%s", x == 1 ? "L" : x == 2 ? "R" : String(x).c_str());
       n++;
@@ -2565,6 +2624,11 @@ void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCo
       int yh = yOf(m.hold);
       spr.fillRect(x, yh, bw, 2, m.hold > -0.1f ? M_RED : TFT_WHITE);
     }
+    if (sel[i].out) {   // Limiter-Absenkung als oranger Balken von oben
+      int o = sel[i].ch - numInputs();
+      if (o >= 0 && o < 16 && limGR[o] > 0.2f) spr.fillRect(x, y0, bw, max(2, (int)(min(limGR[o], 24.0f) / -METER_FLOOR_DB * h)), TFT_ORANGE);
+    }
+    if (chClipped(sel[i].ch, millis())) spr.drawRect(x - 1, y0 - 1, bw + 2, h + 2, M_RED);   // Clip in diesem Kanal
     if (labels) {
       spr.setTextColor(sel[i].out ? outCol : TFT_LIGHTGREY);   // ohne Hintergrund (eigene Layout-Farben)
       spr.drawString(sel[i].label, x + bw / 2, y0 + h + 3);
@@ -2896,6 +2960,7 @@ bool elBox(const lay::El& e, int& x, int& y, int& w, int& h) {
   switch (e.type) {
     case lay::T_METERS: x = e.x; y = e.y; w = max(10, (int)e.w); h = max(8, (int)e.h) + ((e.flags & lay::F1) ? 11 : 0); return true;
     case lay::T_VOLBAR: case lay::T_RECT: x = e.x; y = e.y; w = e.w; h = e.h; return true;
+    case lay::T_SPECTRUM: x = e.x; y = e.y; w = max(20, (int)e.w); h = max(10, (int)e.h); return true;
     case lay::T_DOTS: { int r = max(1, (int)e.size); x = e.x - r; y = e.y - r; w = 27 * r + 2 * r + 1; h = 2 * r + 1; return true; }
     case lay::T_RADIOICON: { int sz = max(4, (int)e.size); x = e.x; y = e.y - sz / 2; w = sz; h = sz; return true; }
     case lay::T_IMAGE: { LGFX_Sprite* im = imgGet(e.text, e.w, e.h); if (!im) return false; x = e.x; y = e.y; w = im->width(); h = im->height(); return true; }
@@ -2964,6 +3029,7 @@ void drawLayout(const lay::Layout& L, int from = 0, int to = -1) {
         if (im) im->pushSprite(&spr, e.x, e.y, IMG_KEY);
         break;
       }
+      case lay::T_SPECTRUM: drawSpectrum(e); break;
       default: break;
     }
   }
@@ -3252,6 +3318,11 @@ void loop() {
   if (!tt.running) toneFromWeb = false;
 
   if (st.online) radioService(now);
+  if (st.online && !otaActive) {   // Erweiterungen.ino
+    handleNotifications();
+    limPoll(now);
+    rtaService(now, layCurrent(), screen == SCR_MAIN && !standby);
+  }
   static bool previewWas = false;
   bool previewNow = (int32_t)(layPreviewUntil - millis()) > 0;
   if (previewNow != previewWas) { previewWas = previewNow; dirty = true; }
@@ -3349,7 +3420,8 @@ void loop() {
 
   sleepLoop(now);
   if (now - lastMeterPoll >= METER_POLL_MS) pollMeters();
-  if (isnan(volTarget) && now - lastState > STATE_POLL_MS) { lastState = now; pollState(); }
+  // mit Benachrichtigungen meldet die DSPi Aenderungen selbst - dann nur noch selten nachfragen
+  if (isnan(volTarget) && now - lastState > (notifyOn ? 3000 : STATE_POLL_MS)) { lastState = now; pollState(); }
   if (now - lastSource > SOURCE_POLL_MS) { lastSource = now; pollSource(); }
   if (idle) enterStandby();
   static uint32_t lastMarquee = 0;

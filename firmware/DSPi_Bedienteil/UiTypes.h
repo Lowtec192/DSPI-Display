@@ -13,9 +13,12 @@ struct EqBand { uint8_t b = 0, t = 0; uint16_t qp = 0; float f = 1000, q = 0.707
 enum EqField : uint8_t { F_BAND, F_TYPE, F_FREQ, F_Q, F_GAIN, F_ON };
 
 struct Meter { uint8_t ch; char label[3]; float lvl, hold; uint32_t holdT; };
+struct FxDef { const char* key; uint16_t cmd; uint8_t f32; uint16_t wv; float mn, mx; };   // Effekt-Parameter
+constexpr int RTA_BANDS = 37;
+struct RtaCh { uint8_t avg[RTA_BANDS], pk[RTA_BANDS]; uint8_t valid; uint32_t at; };       // Spektrum eines Kanals
 struct MSel { uint8_t ch; bool out; char label[4]; };   // ein Balken einer Pegelanzeige
 // Ringpuffer fuer den Verlauf der Systemwerte (Daten im PSRAM)
-constexpr int HIST_NV = 10;
+constexpr int HIST_NV = 12;
 struct HistAcc { int32_t sum[HIST_NV]; int16_t mn[HIST_NV]; uint8_t cnt[HIST_NV]; };
 struct HistRing { int16_t* d = nullptr; int cap = 0, n = 0, head = 0; uint16_t step = 60; uint32_t lastPush = 0; };
 
@@ -59,6 +62,7 @@ struct Item {
   FmtFn fmt;                // eigene Wertanzeige
   const char* const* labels;  // Texte fuer K_ENUM
   Page target;              // Ziel fuer K_SUB
+  bool f32;                 // Schalter wird als float32 uebertragen (z. B. Roehre, Upmixer)
 };
 
 // ---- JSON-Helfer fuer die Web-API (hier statt in der .ino, siehe Kopfkommentar) ----

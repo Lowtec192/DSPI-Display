@@ -127,6 +127,15 @@ footer.credit a{color:var(--dim)}footer.credit a:hover{color:var(--acc)}
 .hc canvas{width:100%;height:110px;display:block;margin-top:4px;cursor:crosshair}
 .hc .tip{position:absolute;top:26px;pointer-events:none;background:#000d;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font-size:12px;white-space:nowrap;display:none;z-index:2}
 .seg{display:flex;gap:6px}.seg button{padding:5px 11px}
+.fxg{border-top:1px solid var(--line);padding:8px 0}.fxg:first-of-type{border-top:0}
+.fxg .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}.fxg .hd b{font-weight:500}
+.fxg .bd{margin-top:4px}.fxg.off .bd{display:none}.fxg .st{font-size:12px;color:var(--dim);margin-top:2px}
+.fxg .rng{border-top:0;padding:2px 0}.fxg select{padding:5px 8px}
+.lim{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-top:4px}.lim:empty{display:none}
+.lim .lh{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:14px}.lim .lh .gr{margin-left:auto}
+.lim .rng{border:0;padding:0}.lim .rng .hd{font-size:13px}.lim .gr{font-variant-numeric:tabular-nums;color:var(--yel);font-size:13px}
+.irl{display:flex;flex-direction:column;gap:4px;margin-top:8px}.irl div{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--in)}
+.irl div span{flex:1}.irl small{color:var(--dim);font-family:ui-monospace,monospace}.irl button{padding:2px 9px}
 footer.credit{max-width:1100px;margin:6px auto 22px;padding:0 16px;text-align:center;font-size:12px;color:var(--dim)}
 .off .needdspi{opacity:.45;pointer-events:none}
 .eqtop{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -193,7 +202,6 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 <div class="stack">
 <div class="card needdspi" id="main">
   <div class="dwrap"><canvas id="dcv" title="Mausrad oder waagerecht wischen = Lautstärke, Klick = Mute"></canvas></div>
-  <div class="slider"><input type="range" id="slider" min="-60" max="0" step="0.5"><div class="shade" id="shade"></div><div class="limit" id="limit"></div></div>
   <div class="btns"><button id="down">&minus;</button><button class="mute grow" id="mute">Mute</button><button class="play" id="mplay" title="Radio Play/Stopp">&#9654;</button><button id="up">+</button></div>
 </div>
 
@@ -213,6 +221,8 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="row"><label>EQ-Bypass</label><button class="sw" data-k="bypass"></button></div>
   <div class="rng"><div class="hd"><span>Preamp</span><span class="v" id="v-preamp"></span></div>
     <input type="range" data-k="preamp" min="-30" max="12" step="0.5" data-u="dB"></div>
+  <details style="margin-top:2px"><summary><span class="src">Preamp je Eingang</span></summary><div id="prech"></div>
+    <div class="hint" style="margin-top:2px">Der Regler darüber stellt alle Eingänge gleich ein.</div></details>
   <div class="row"><label>Eingang</label><select data-k="input"><option value="0">USB</option><option value="1">S/PDIF</option><option value="2">I2S</option></select></div>
   <div class="row"><label>Sleep-Timer <span class="src" id="sleeprem"></span></label>
     <select id="sleep"><option value="0">aus</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option><option value="90">90 min</option><option value="120">120 min</option></select></div>
@@ -234,6 +244,11 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   </details>
 </div>
 
+<details class="card needdspi" id="fxcard"><summary><h2>Effekte</h2></summary>
+  <div id="fxbody"><div class="hint">Lade …</div></div>
+  <div class="hint">Die wichtigsten Regler; alles Weitere (Ausgänge, Profile, Routing) in der DSPi Console. Effekte werden mit dem Preset gespeichert.</div>
+</details>
+
 <details class="card needdspi" id="testcard"><summary><h2>Testton</h2></summary>
   <div class="row"><label>Testton</label><button class="sw red" id="tone"></button></div>
   <div class="msg" id="toneerr" style="color:var(--red);margin-top:0"></div>
@@ -252,7 +267,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 
 <div class="tab" id="tab-eq">
 <details class="full card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
-  <div class="eqtop"><select id="eqch"></select><label><input type="checkbox" id="eqlink" checked> <span id="eqlinkt">L/R gekoppelt</span></label><button id="eqreload" title="neu laden">&#x21bb;</button></div>
+  <div class="eqtop"><select id="eqch"></select><label><input type="checkbox" id="eqlink" checked> <span id="eqlinkt">L/R gekoppelt</span></label><label title="Spektrum des Kanals hinter der EQ-Kurve (misst die DSPi)"><input type="checkbox" id="eqrta"> Spektrum</label><button id="eqreload" title="neu laden">&#x21bb;</button></div>
   <canvas id="eqc"></canvas>
   <div class="hint" style="margin-top:0">Punkte ziehen: waagerecht = Frequenz, senkrecht = Verstärkung. Änderungen wirken sofort; dauerhaft über <b>Preset speichern</b>.</div>
   <div id="eqbands"></div>
@@ -269,7 +284,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
     <div class="lleft">
       <div class="lcvwrap"><canvas id="lcv" tabindex="0"></canvas></div>
       <div class="hint" style="margin-top:6px">Element anklicken und ziehen, Ecke unten rechts = Größe. Pfeiltasten verschieben um 1 px (mit Shift 5 px).</div>
-      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option></select>
+      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option><option value="10">Spektrum</option></select>
         <button id="ladd">+ Element</button><label class="src" style="display:flex;align-items:center;gap:6px">Hintergrund <input type="color" id="lbg"></label></div>
       <div id="lelist"></div>
     </div>
@@ -309,6 +324,16 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="row" style="margin-top:10px"><label>Befehls-Topics beim Verbinden melden<br><span class="src">legt in ioBroker die Objekte unter <i>set</i> an</span></label><button class="sw" id="mann"></button></div>
   <div class="btns"><button class="pri grow" id="mqttsave">MQTT speichern</button></div>
   <div class="msg" id="mqttmsg"></div>
+</details>
+
+<details class="card needdspi" id="ircard"><summary><h2>Fernbedienung</h2></summary>
+  <div class="kv" id="irinfo"><span>Empfänger</span><span>–</span></div>
+  <div class="btns" style="flex-wrap:wrap;align-items:center"><label class="src" style="display:flex;gap:6px;align-items:center">GPIO der DSPi <select id="irpin"></select></label>
+    <button id="irrx">Einrichten</button><button id="irrxdel">Entfernen</button></div>
+  <div class="irl" id="irlist"></div>
+  <div class="btns" style="flex-wrap:wrap;align-items:center"><select id="iract" style="flex:1;min-width:180px"></select><select id="irpre" style="display:none"></select><button class="pri" id="irlearn">Anlernen</button></div>
+  <div class="msg" id="irmsg"></div>
+  <div class="hint">IR-Empfänger mit eingebauter Demodulation (z. B. TSOP4838, VS1838B): VCC an 3,3 V, GND, OUT an einen freien GPIO des RP2350-Zero. Die DSPi liest ihn selbst aus – die Fernbedienung funktioniert also auch ohne Bedienteil. Bis zu 16 Tasten, NEC/RC5/RC6 und alle anderen Fernbedienungen über eine Signatur.</div>
 </details>
 
 <details class="card" id="uicard"><summary><h2>Oberfläche</h2></summary>
@@ -357,7 +382,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 Klangbearbeitung: <a href="https://github.com/WeebLabs/DSPi" target="_blank" rel="noopener">DSPi von WeebLabs</a> &nbsp;·&nbsp; Bedienteil: <a href="https://github.com/Lowtec192/DSPI-Display" target="_blank" rel="noopener">DSPI-Display</a></footer>
 <script>
 const $=id=>document.getElementById(id),qa=s=>[...document.querySelectorAll(s)];
-let S=null,C=null,drag=0,touched=0,sleepChoice=0;
+let S=null,C=null,drag=0,dragVol=null,touched=0,sleepChoice=0;
 const timers={};
 function cmd(q){return fetch('/api/cmd?'+q).then(r=>r.ok?r.json():null).then(j=>{if(j)render(j)}).catch(()=>{})}
 // pro Schluessel gedrosselt senden, letzter Wert gewinnt
@@ -373,10 +398,8 @@ function setSel(k,v){const el=document.querySelector('select[data-k="'+k+'"]');i
 function render(s){
   S=s;$('app').classList.toggle('off',!s.online);
   $('apcard').style.display=s.ap?'block':'none';
-  const mn=Math.max(s.min,-60),sl=$('slider');sl.min=mn;
-  if(Date.now()-drag>1200){sl.value=s.vol;showVol(s.vol)}
+  if(Date.now()-drag<1200&&dragVol!==null)s.vol=dragVol;   // eigene Aenderung nicht vom alten Stand ueberschreiben lassen
   $('mute').classList.toggle('on',s.mute);
-  const lim=$('limit');if(s.night){lim.style.display='block';lim.style.left='calc('+pct(s.nightLimit,mn)+'% - 1px)'}else lim.style.display='none';
   $('main').classList.toggle('clip',s.clip);
   ['night','loudness','leveller'].forEach(k=>setSw(document.querySelector('.sw[data-k="'+k+'"]'),s[k]));
   setSw($('tone'),s.tone);$('toneerr').textContent=s.toneErr||'';
@@ -387,10 +410,11 @@ function render(s){
     else if(!sleepChoice){const o=[...sel.options].map(x=>+x.value).find(v=>v>=s.sleep);sleepChoice=o||120}
     sel.value=String(sleepChoice)}
   if(s.radio)renderRadio(s.radio);
+  limLive();
   $('foot').textContent=(s.fw||'DSPi nicht verbunden')+'  ·  CPU '+s.cpu+' %';
-  $('hdr').textContent=s.online?('P'+s.preset+(s.presetName?' '+s.presetName:'')+'  ·  '+s.source+'  ·  '+(s.mute?'MUTE':(+s.vol).toFixed(1)+' dB')):(s.ap?'WLAN-Setup':'DSPi nicht verbunden');
+  $('hdr').textContent=s.online?((s.dev?s.dev+'  ·  ':'')+'P'+s.preset+(s.presetName?' '+s.presetName:'')+'  ·  '+s.source+'  ·  '+(s.mute?'MUTE':(+s.vol).toFixed(1)+' dB')):(s.ap?'WLAN-Setup':'DSPi nicht verbunden');
 }
-function showVol(v){$('shade').style.width=(100-pct(v,+$('slider').min))+'%'}
+
 
 function renderConfig(c){
   C=c;
@@ -404,9 +428,10 @@ function renderConfig(c){
   // Ausgaenge
   const outs=$('outs'),ok=(c.outputs||[]).map(o=>o.n).join(',');
   if(outs.dataset.k!==ok){outs.dataset.k=ok;outs.innerHTML=(c.outputs||[]).map(o=>
-    '<div class="out"><div class="hd"><b>Ausgang '+o.n+'</b><span>stumm <button class="sw red" data-out="'+o.n+'"></button></span></div>'+
+    '<div class="out"><div class="hd"><b>Ausgang '+o.n+esc(chLbl((S&&S.nIn||2)+o.n-1))+'</b><span>stumm <button class="sw red" data-out="'+o.n+'"></button></span></div>'+
     '<div class="grid2"><div class="rng"><div class="hd"><span>Pegel</span><span class="v" id="v-og'+o.n+'"></span></div><input type="range" min="-40" max="12" step="0.5" data-og="'+o.n+'"></div>'+
-    '<div class="rng"><div class="hd"><span>Delay</span><span class="v" id="v-od'+o.n+'"></span></div><input type="range" min="0" max="20" step="0.1" data-od="'+o.n+'"></div></div></div>').join('')||'<div class="hint">Keine aktiven Ausgänge.</div>';
+    '<div class="rng"><div class="hd"><span>Delay</span><span class="v" id="v-od'+o.n+'"></span></div><input type="range" min="0" max="20" step="0.1" data-od="'+o.n+'"></div></div><div class="lim" id="lim-'+(o.n-1)+'"></div></div>').join('')||'<div class="hint">Keine aktiven Ausgänge.</div>';
+    limRender();
     qa('[data-out]').forEach(b=>b.onclick=()=>{b.classList.toggle('on');send('outmute',b.dataset.out+':'+(b.classList.contains('on')?1:0))});
     qa('[data-og]').forEach(r=>r.oninput=()=>{$('v-og'+r.dataset.og).textContent=fmt(r.value,'dB');send('outgain',r.dataset.og+':'+r.value)});
     qa('[data-od]').forEach(r=>r.oninput=()=>{$('v-od'+r.dataset.od).textContent=fmt(r.value,'ms');send('outdelay',r.dataset.od+':'+r.value)})}
@@ -432,7 +457,8 @@ function renderConfig(c){
   if(n.ap&&location.hash!=='#einstellungen')location.hash='einstellungen';
   // Status
   const st=c.status;
-  $('status').innerHTML=kv([['Bedienteil',st.bt||'–'],['DSPi-Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min'],['Letzter Neustart',st.reset||'–']]);
+  $('status').innerHTML=kv([['Bedienteil',st.bt||'–'],['DSPi-Firmware',st.fw||'–'],['Temperatur',st.temp?st.temp.toFixed(1)+' °C':'–'],['CPU-Last',st.cpu0+' % / '+st.cpu1+' %'],['Samplerate',st.rate?st.rate+' Hz':'–'],['Puffer',st.buf>=0?st.buf+' %':'–'],['Takt / Spannung',st.clk+' MHz / '+st.coreV.toFixed(2)+' V'],['Laufzeit',Math.floor(st.uptime/3600)+' h '+String(Math.floor(st.uptime/60)%60).padStart(2,'0')+' min'],['Letzter Neustart',st.reset||'–'],['Gerätename DSPi',S&&S.dev||'–'],
+    ['Benachrichtigungen',c.notify?'an ('+c.notifyCount+' empfangen)':'aus – in der DSPi Console bei der UART-Steuerung einschalten (sonst fragt das Bedienteil regelmäßig ab)']]);
 }
 function kv(rows){return rows.map(r=>'<span>'+r[0]+'</span><span>'+esc(String(r[1]))+'</span>').join('')}
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -456,7 +482,6 @@ $('rlistsave').onclick=()=>{const b=new URLSearchParams({list:$('rlist').value})
   fetch('/api/radiolist',{method:'POST',body:b}).then(r=>r.text().then(t=>({ok:r.ok,t}))).then(x=>{$('rlistmsg').style.color=x.ok?'':'var(--red)';$('rlistmsg').textContent=x.t;if(x.ok){loadConfig();loadRadioList()}}).catch(()=>{$('rlistmsg').textContent='Fehler beim Speichern.'})};
 
 // ---- Bedienelemente ----
-$('slider').addEventListener('input',e=>{drag=Date.now();showVol(e.target.value);send('vol',e.target.value)});
 $('up').onclick=()=>S&&cmd('vol='+Math.min(S.max,S.vol+1));
 $('down').onclick=()=>S&&cmd('vol='+Math.max(S.min,S.vol-1));
 $('mute').onclick=()=>cmd('mute=toggle');
@@ -505,6 +530,7 @@ function drawEq(){
   k.font=(10*d)+'px system-ui';k.fillStyle='#4a5158';k.strokeStyle='#1c2126';k.lineWidth=1;
   [20,50,100,200,500,1000,2000,5000,10000,20000].forEach(f=>{const x=g.x(f);k.beginPath();k.moveTo(x,0);k.lineTo(x,g.H);k.stroke();if(f>20&&f<20000)k.fillText(f>=1000?f/1000+'k':f,x+3*d,g.H-4*d)});
   for(let db=-g.R;db<=g.R;db+=6){const y=g.y(db);k.strokeStyle=db?'#1c2126':'#3a4148';k.beginPath();k.moveTo(0,y);k.lineTo(g.W,y);k.stroke();if(db)k.fillText((db>0?'+':'')+db,3*d,y<14*d?y+11*d:y-3*d)}
+  drawEqRta(g,k);
   const bands=allBands(),N=Math.max(160,Math.round(g.W/2)),tot=new Float32Array(N+1);
   bands.forEach((b,i)=>{if(!b.t||b.byp)return;k.strokeStyle=COLS[i]+'55';k.lineWidth=1*d;k.beginPath();
     for(let n=0;n<=N;n++){const x=n/N*g.W,v=bandDb(b,g.f(x));tot[n]+=v;n?k.lineTo(x,g.y(v)):k.moveTo(x,g.y(v))}k.stroke()});
@@ -564,7 +590,7 @@ window.addEventListener('resize',()=>{if(EQ)drawEq()});
   const up=()=>{eqDrag=null};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up)})();
 
 // ---- Homescreen-Designer ----
-const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild'};
+const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild',10:'Spektrum'};
 // Schriften wie am Gerät: [Name, Hoehe am Geraet, CSS-Groesse, fett, mono]
 const LF=[['Klein 6×8',8,8,0,1],['Normal 16',16,13,0,0],['Groß 26',26,21,0,0],['7-Segment 48 (Ziffern)',48,44,1,1],['Sans 9',22,13,0,0],['Sans 12',29,17,0,0],['Sans 18',42,25,0,0],['Sans 24',56,33,0,0],['Sans fett 9',22,13,1,0],['Sans fett 12',29,17,1,0],['Sans fett 18',42,25,1,0],['Sans fett 24',56,33,1,0]];
 const LD=[[0,'oben links'],[1,'oben Mitte'],[2,'oben rechts'],[4,'Mitte links'],[5,'Mitte'],[6,'Mitte rechts'],[8,'unten links'],[9,'unten Mitte'],[10,'unten rechts']];
@@ -597,7 +623,8 @@ const MV={};let mvT=0;
 function mvUpdate(){const now=performance.now(),dt=mvT?Math.min(.5,(now-mvT)/1000):0;mvT=now;((S&&S.ch)||[]).forEach((v,i)=>{const p=MV[i];MV[i]=p===undefined?v[0]:Math.max(v[0],p-30*dt)})}
 function mLevel(c){const v=S&&S.ch&&S.ch[c];if(!v)return[-30-c*3,-24];const d=MV[c];return[d===undefined?v[0]:d,v[1]]}
 function mCounts(){const nIn=S&&S.nIn||2,nOut=S&&S.ch&&S.ch.length?S.ch.length-nIn:(S&&S.nOut)||3;return[nIn,nOut]}
-function mDefLabel(o,x){return o?String(x):x==1?'L':x==2?'R':String(x)}
+function chLbl(c){const n=C&&C.chNames&&C.chNames[c];return n?' – '+n:''}
+function mDefLabel(o,x){const[nIn]=mCounts(),n=C&&C.chNames&&C.chNames[o?nIn+x-1:x-1];return n?n.slice(0,3):o?String(x):x==1?'L':x==2?'R':String(x)}
 // Kanalauswahl "i1:L i2:R o1-3 o4:SW" (leer = L/R + aktive Ausgaenge) - wie meterList() am Geraet
 function mList(e){const[nIn,nOut]=mCounts(),t=(e.text||'').trim();
   if(!t)return S&&S.meters&&S.meters.length?S.meters.map((m,i)=>({c:m.c,l:m.l,o:i>=2})):[{c:0,l:'L',o:0},{c:1,l:'R',o:0}].concat([1,2,3].map(j=>({c:1+j,l:String(j),o:1})));
@@ -616,6 +643,7 @@ function lGeom(e){const F1=e.flags&1;switch(e.type){
   case 5:{const r=Math.max(1,e.size);return{x:e.x-r,y:e.y-r,w:29*r+1,h:2*r+1}}
   case 6:{const s=Math.max(4,e.size);return{x:e.x,y:e.y-s/2,w:s,h:s}}
   case 8:return{x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h),w:Math.abs(e.w)+1,h:Math.abs(e.h)+1};
+  case 10:return{x:e.x,y:e.y,w:Math.max(20,e.w),h:Math.max(10,e.h)};
   case 9:{const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth&&(w<=0||h<=0)){w=im.naturalWidth;h=im.naturalHeight}return{x:e.x,y:e.y,w:w>0?w:60,h:h>0?h:40}}}return null}
 function lFxGraphic(k,e){if(!e.fx||e.type<3)return;
   if(e.type==8&&e.fx!=3){const s=e.fxs||1;k.save();k.strokeStyle=c565(e.fxc||0);if(e.fx==1){k.lineWidth=Math.max(1,e.size);k.beginPath();k.moveTo(e.x+s,e.y+s);k.lineTo(e.x+e.w+s,e.y+e.h+s)}
@@ -644,6 +672,8 @@ function lRender(c,L,ed){
         if(top<bot){if(bot>yY){k.fillStyle='#00fc40';k.fillRect(x,Math.max(top,yY),bw,bot-Math.max(top,yY))}if(top<yY){k.fillStyle='#ffd400';k.fillRect(x,Math.max(top,yR),bw,yY-Math.max(top,yR))}
           if(top<yR){k.fillStyle='#ff1410';k.fillRect(x,top,bw,yR-top)}}
         if(hd>-47){k.fillStyle=hd>-.1?'#ff1410':'#fff';k.fillRect(x,yOf(hd),bw,2)}
+        if(mm.o&&S&&S.gr){const g=S.gr[mm.c-(S.nIn||2)]||0;if(g>.2){k.fillStyle='#ffa500';k.fillRect(x,e.y,bw,Math.max(2,Math.min(g,24)/48*h))}}
+        if(S&&S.clipCh&&(S.clipCh>>>mm.c)&1){k.strokeStyle='#ff1410';k.lineWidth=1;k.strokeRect(x-.5,e.y-.5,bw+1,h+1)}
         if(e.flags&1){lFont(k,0,1);k.fillStyle=mm.o?c565(e.c1):'#d3d3d3';k.textAlign='center';k.fillText(mm.l||'',x+bw/2,e.y+h+7);k.textAlign='left'}x+=bw+2});
       b={x:e.x,y:e.y,w:w,h:h+((e.flags&1)?11:0)}}
     else if(e.type==4){const w=e.w,h=e.h,f=S?Math.max(0,Math.min(1,(Math.max(-60,S.vol)+60)/60)):.6;const r=Math.min(4,h/2);
@@ -658,6 +688,11 @@ function lRender(c,L,ed){
       b={x:e.x,y:e.y,w:Math.max(1,e.w),h:Math.max(1,e.h)}}
     else if(e.type==8){k.strokeStyle=c565(e.c1);k.lineWidth=Math.max(1,e.size);k.beginPath();k.moveTo(e.x,e.y);k.lineTo(e.x+e.w,e.y+e.h);k.stroke();
       b={x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h)-3,w:Math.abs(e.w)||2,h:Math.abs(e.h)+6}}
+    else if(e.type==10){const w=Math.max(20,e.w),h=Math.max(10,e.h),sp=rtaSpec(e.text),d=rtaGet(sp.tap,sp.ch),nb=d?d.valid||37:31,bw=w/nb;
+      for(let j=0;j<nb;j++){let a,p;if(d){a=d.avg[j];p=d.pk[j]}else if(ed){a=-30-18*Math.abs(Math.sin(j*.45))-j*.6;p=a+6}else{a=-72;p=-72}
+        const fa=Math.max(0,Math.min(1,(a+72)/72)),fp=Math.max(0,Math.min(1,(p+72)/72)),x0=e.x+Math.floor(j*bw),x1=e.x+Math.floor((j+1)*bw)-1,ww=Math.max(1,x1-x0+1);
+        k.fillStyle=c565(e.c1);if(fa>0)k.fillRect(x0,e.y+h-fa*h,ww,fa*h);if((e.flags&1)&&fp>0){k.fillStyle=c565(e.c2);k.fillRect(x0,e.y+h-fp*h,ww,1)}}
+      b={x:e.x,y:e.y,w:w,h:h}}
     else if(e.type==9){const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth){if(w<=0||h<=0){w=im.naturalWidth;h=im.naturalHeight}k.drawImage(im,e.x,e.y,w,h)}
       else{w=w>0?w:60;h=h>0?h:40;if(ed){k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,w,h);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.text||'Bild wählen',e.x+3,e.y+8)}}b={x:e.x,y:e.y,w:w,h:h}}
     k.globalAlpha=1;boxes[i]=b});
@@ -668,7 +703,7 @@ function lDraw(){
   const c=$('lcv');if(!c||!LY)return;lBoxes=lRender(c,LY,true);const k=c.getContext('2d');
   const sb=lBoxes[lSel];if(sb){k.strokeStyle='#00bfff';k.lineWidth=1/SC*2;k.setLineDash([4/SC*2,3/SC*2]);k.strokeRect(sb.x-1,sb.y-1,sb.w+2,sb.h+2);k.setLineDash([]);
     if(lResizable(LY.el[lSel])){k.fillStyle='#00bfff';k.fillRect(sb.x+sb.w-2,sb.y+sb.h-2,5,5)}}}
-function lResizable(e){return e&&[1,3,4,7,8,9].includes(e.type)}
+function lResizable(e){return e&&[1,3,4,7,8,9,10].includes(e.type)}
 function lImg(n){if(!n)return null;if(!lImgCache[n]){const im=new Image();im.onload=()=>lDraw();im.src='/api/img?n='+encodeURIComponent(n);lImgCache[n]=im}return lImgCache[n]}
 // ---- Liste und Eigenschaften ----
 function lList(){const el=$('lelist');el.innerHTML='';LY.el.forEach((e,i)=>{const r=document.createElement('div');r.className='lrow'+(i===lSel?' sel':'');
@@ -691,6 +726,8 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==6)h+=lNum('size','Größe',4,60)+lCol('c1','Farbe an')+lCol('c2','Farbe aus');
   if(e.type==7)h+=lNum('w','Breite',1,320)+lNum('h','Höhe',1,170)+lNum('size','Eckenradius',0,60)+lCol('c1','Farbe');
   if(e.type==8)h+=lNum('w','Länge X',-320,320)+lNum('h','Länge Y',-170,170)+lNum('size','Stärke',1,12)+lCol('c1','Farbe');
+  if(e.type==10){const[nIn,nOut]=mCounts(),opts=[];for(let x=1;x<=nIn;x++)opts.push(['i'+x,'Eingang '+x+chLbl(x-1)]);for(let x=1;x<=nOut;x++)opts.push(['o'+x,'Ausgang '+x+chLbl(nIn+x-1)]);
+    h+=lField('Kanal','<select data-p="text">'+opts.map(o=>'<option value="'+o[0]+'"'+(o[0]===(e.text||'i1')?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>')+lNum('w','Breite',20,320)+lNum('h','Höhe',10,170)+lCol('c1','Balken')+lCol('c2','Spitzen')}
   if(e.type==9)h+=lField('Bild','<select data-p="text">'+['<option value="">– wählen –</option>'].concat(lImgs.map(m=>'<option'+(m.n===e.text?' selected':'')+'>'+esc(m.n)+'</option>')).join('')+'</select>')+lNum('w','Breite (0 = Original)',0,320)+lNum('h','Höhe (0 = Original)',0,240);
   h+=lSelF('cond','Anzeigen',conds)+'</div>';
   h+='<div class="lpg" style="margin-top:8px">'+lSelF('fx','Kontrast',[[0,'kein'],[1,'Schatten'],[2,'Schein'],[3,'Hinterlegung']])+lNum('fxs','Stärke',1,3)+lCol('fxc','Effektfarbe')+'</div>';
@@ -699,6 +736,7 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==3)h+=lFlag(1,'Beschriftung')+lMeterPick(e);
   if(e.type==4)h+=lFlag(1,'Farbverlauf (sonst Farbe)')+lFlag(2,'Nacht-Limit markieren');
   if(e.type==7)h+=lFlag(1,'gefüllt');
+  if(e.type==10)h+=lFlag(1,'Spitzen anzeigen')+'<div class="hint">Die DSPi misst das Spektrum nur, solange ein Spektrum-Element angezeigt wird. Alle Spektren eines Layouts sollten an Eingängen oder alle an Ausgängen liegen.</div>';
   p.innerHTML=h;
   p.querySelectorAll('[data-p]').forEach(inp=>{const k=inp.dataset.p;inp.oninput=inp.onchange=()=>{let v=inp.value;
     if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}
@@ -731,7 +769,7 @@ function lImgList(){return fetch('/api/imgs').then(r=>r.json()).then(j=>{lImgs=j
   lImgs.forEach(m=>{const b=document.createElement('span');b.className='limg';b.innerHTML='<img src="/api/img?n='+encodeURIComponent(m.n)+'"><small>'+esc(m.n)+'<br>'+m.w+'×'+m.h+'</small><button data-a="use" title="als Element einfügen">+</button><button data-a="rm" title="löschen">✕</button>';
     b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n,fx:0,fxs:1,fxc:0});lSel=LY.el.length-1;lChanged(true)}
       else if(a==='rm'&&confirm('Bild '+m.n+' löschen?'))fetch('/api/imgdel',{method:'POST',body:new URLSearchParams({n:m.n})}).then(()=>{delete lImgCache[m.n];lImgList()})};el.appendChild(b)});if(lSel>=0)lProps()}).catch(()=>{})}
-const LNEW={1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
+const LNEW={10:{w:120,h:40,c1:0x05FF,c2:0xFFFF,flags:1,text:'i1'},1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
   5:{size:4,c1:0x05FF,c2:0xD69A},6:{size:10,c1:0x05FF,c2:0x4208},7:{w:120,h:50,size:6,c1:0x18E3,flags:1},8:{w:300,h:0,size:1,c1:0x4208},9:{w:0,h:0,text:''}};
 $('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:'',fx:0,fxs:1,fxc:0},LNEW[t]));lSel=LY.el.length-1;lChanged(true)};
 $('lbg').oninput=()=>{if(!LY)return;LY.bg=h565($('lbg').value);lChanged()};
@@ -787,6 +825,93 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
 function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('hdr').textContent='Bedienteil nicht erreichbar'}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
+// ---- Spektrum (Daten aus /api/state: [Abgriff, Kanal, Baender, avgHex, pkHex]) ----
+function rtaSpec(t){const m=/^([io])(\d+)/i.exec((t||'').trim());return m?{tap:m[1].toLowerCase()==='o'?1:0,ch:+m[2]-1}:{tap:0,ch:0}}
+function rtaGet(tap,ch){const r=S&&S.rta&&S.rta.find(x=>x[0]===tap&&x[1]===ch);if(!r)return null;if(!r._d){const h=s=>{const o=[];for(let i=0;i<s.length;i+=2)o.push((parseInt(s.substr(i,2),16)-243)/2);return o};r._d={valid:r[2],avg:h(r[3]),pk:h(r[4])}}return r._d}
+let rtaKeep=0;
+function eqRtaTarget(){const ch=+$('eqch').value,nIn=S&&S.nIn||2;return ch<nIn?{tap:0,ch:ch}:{tap:1,ch:ch-nIn}}
+setInterval(()=>{if(!$('eqrta').checked||!$('tab-eq').classList.contains('on')||document.hidden||$('eqch').value==='')return;
+  if(Date.now()-rtaKeep>2000){rtaKeep=Date.now();const t=eqRtaTarget();fetch('/api/rta?tap='+t.tap+'&ch='+t.ch).catch(()=>{})}if(typeof drawEq==='function'&&EQ)drawEq()},150);
+function drawEqRta(g,k){if(!$('eqrta').checked||!C||!C.rtaF)return;const t=eqRtaTarget(),d=rtaGet(t.tap,t.ch);if(!d)return;const F=C.rtaF,n=Math.min(d.valid||F.length,F.length);
+  k.save();for(let i=0;i<n;i++){const f0=i?Math.sqrt(F[i-1]*F[i]):F[i]/1.12,f1=i<n-1?Math.sqrt(F[i]*F[i+1]):F[i]*1.12,x0=g.x(Math.max(20,f0)),x1=g.x(Math.min(20000,f1));if(x1<=0||x0>=g.W)continue;
+    const a=Math.max(0,Math.min(1,(d.avg[i]+72)/72)),p=Math.max(0,Math.min(1,(d.pk[i]+72)/72));k.fillStyle='rgba(255,122,26,.22)';k.fillRect(x0+1,g.H-a*g.H*.85,x1-x0-2,a*g.H*.85);
+    k.fillStyle='rgba(255,122,26,.6)';k.fillRect(x0+1,g.H-p*g.H*.85,x1-x0-2,1.5)}k.restore()}
+
+// ---- Effekte, LG Sound Sync, Limiter, Preamp je Eingang (/api/fx) ----
+const TUBES=['Eigene','12AX7 / ECC83','5751','12AT7 / ECC81','12AY7','12AU7 / ECC82','6SN7','6SL7','6DJ8 / ECC88','EF86','6SJ7','EL84','EL34','6L6 / 5881','6V6','KT88 / 6550','300B / 2A3'];
+const FXUI=[
+  {t:'Psycho-Bass',on:'psy.on',h:'Erzeugt Obertöne, damit kleine Lautsprecher tiefen Bass hörbar machen.',c:[['psy.cut','Grenzfrequenz Lautsprecher',30,300,5,'Hz'],['psy.harm','Obertöne',-24,12,.5,'dB'],['psy.char','Charakter (gerade ↔ ungerade)',0,100,5,'%'],['psy.drive','Antrieb',0,18,.5,'dB'],['psy.orig','Original-Bass',-60,0,1,'dB']]},
+  {t:'Subharmonic-Synth',on:'sub.on',h:'Erzeugt echten Tiefbass eine Oktave unter dem Signal.',c:[['sub.low','24–36 Hz',-30,12,.5,'dB'],['sub.high','36–56 Hz',-30,12,.5,'dB'],['sub.top','56–80 Hz',-30,12,.5,'dB'],['sub.boost','Tiefbass-Anhebung',0,6,.5,'dB']]},
+  {t:'Röhren-Vorstufe',on:'tube.on',c:[['tube.type','Röhre',0,16,1,'',TUBES],['tube.drive','Antrieb',-30,24,.5,'dB'],['tube.mix','Mischung',0,100,5,'%']]},
+  {t:'Stereo-Breite',on:'spat.on',c:[['spat.mode','Modus',0,1,1,'',['Breite','Übersprechkompensation']],['spat.width','Breite',0,200,5,'%'],['spat.bass','Breite im Bass',0,200,5,'%']]},
+  {t:'Upmixer',on:'up.on',rp:1,h:'Macht aus Stereo Center und Surround. Die Zuordnung zu den Ausgängen wird in der DSPi Console eingestellt.',c:[['up.center','Center',0,2,1,'',['Passiv','Adaptiv','Aus']],['up.sur','Surround',0,2,1,'',['Aus','Passiv','Adaptiv']],['up.str','Stärke',0,100,5,'%']]},
+  {t:'Crossfeed-Voreinstellung',c:[['cf.preset','Voreinstellung',0,3,1,'',['Standard','Chu Moy','Meier','Eigene']]]},
+  {t:'LG Sound Sync',on:'lg.on',h:'Ein LG-Fernseher am optischen Eingang steuert die Lautstärke mit.',c:[]}];
+const UPWHY=['läuft','aus','kein Profil für diese Kanalzahl','Abtastrate über 48 kHz','Quellkanal fehlt','blendet aus','nichts zugeordnet – Routing in der DSPi Console einstellen'];
+let FX=null,fxT={},fxTouch=0;
+function fxLoad(){if(!$('tab-bedienung').classList.contains('on')||document.hidden||Date.now()-fxTouch<3000)return;fetch('/api/fx',{cache:'no-store'}).then(r=>r.json()).then(j=>{FX=j;fxRender()}).catch(()=>{})}
+function fxSet(k,v,extra){fxTouch=Date.now();const b=new URLSearchParams(Object.assign({k:k,v:v},extra||{}));
+  const key=k+JSON.stringify(extra||{});clearTimeout(fxT[key]);fxT[key]=setTimeout(()=>fetch('/api/fx',{method:'POST',body:b}).then(r=>r.ok?null:r.text().then(t=>{$('fxbody').insertAdjacentHTML('afterbegin','<div class="msg" style="color:var(--red)">'+esc(t)+'</div>')})).catch(()=>{}),120)}
+function fxFmt(v,u,st){v=+v;return(u==='dB'&&v>0?'+':'')+(st<1?v.toFixed(1):Math.round(v))+(u?' '+u:'')}
+function fxRender(){const v=FX&&FX.v||{},box=$('fxbody');if(!FX||!FX.online){box.innerHTML='<div class="hint">DSPi nicht verbunden.</div>';return}
+  const k0=JSON.stringify(Object.keys(v))+FX.rp2350;if(box.dataset.k!==k0){box.dataset.k=k0;box.innerHTML=FXUI.filter(g=>!g.rp||FX.rp2350).map((g,gi)=>{
+    let h='<div class="fxg'+(g.on&&!v[g.on]?' off':'')+'" data-g="'+gi+'"><div class="hd"><b>'+g.t+'</b>'+(g.on?'<button class="sw" data-fxon="'+g.on+'"></button>':'')+'</div><div class="bd">';
+    if(g.h)h+='<div class="st">'+g.h+'</div>';
+    g.c.forEach(c=>{if(!(c[0] in v))return;if(c[6])h+='<div class="row" style="border:0;padding:3px 0"><label>'+c[1]+'</label><select data-fx="'+c[0]+'">'+c[6].map((n,i)=>'<option value="'+i+'">'+n+'</option>').join('')+'</select></div>';
+      else h+='<div class="rng"><div class="hd"><span>'+c[1]+'</span><span class="v" id="fxv-'+c[0]+'"></span></div><input type="range" data-fx="'+c[0]+'" min="'+c[2]+'" max="'+c[3]+'" step="'+c[4]+'"></div>'});
+    return h+'<div class="st" data-st="'+gi+'"></div></div></div>'}).join('');
+    qa('[data-fxon]').forEach(b=>b.onclick=()=>{const on=!b.classList.contains('on');setSw(b,on);b.closest('.fxg').classList.toggle('off',!on);if(FX.v)FX.v[b.dataset.fxon]=on?1:0;fxSet(b.dataset.fxon,on?1:0)});
+    qa('[data-fx]').forEach(el=>{const c=FXUI.flatMap(g=>g.c).find(x=>x[0]===el.dataset.fx);el.oninput=el.onchange=()=>{if(c&&!c[6])$('fxv-'+c[0]).textContent=fxFmt(el.value,c[5],c[4]);fxSet(el.dataset.fx,el.value)}})}
+  qa('[data-fxon]').forEach(b=>{setSw(b,v[b.dataset.fxon]);b.closest('.fxg').classList.toggle('off',!v[b.dataset.fxon])});
+  qa('[data-fx]').forEach(el=>{const k=el.dataset.fx;if(!(k in v)||document.activeElement===el)return;el.value=el.tagName==='SELECT'?String(Math.round(v[k])):v[k];const c=FXUI.flatMap(g=>g.c).find(x=>x[0]===k);if(c&&!c[6])$('fxv-'+k).textContent=fxFmt(v[k],c[5],c[4])});
+  FXUI.forEach((g,gi)=>{const el=document.querySelector('[data-st="'+gi+'"]');if(!el)return;
+    if(g.on==='lg.on'&&FX.lg)el.textContent=FX.lg.present?('LG-Signal erkannt · Lautstärke '+(FX.lg.vol<0?'–':FX.lg.vol)+(FX.lg.mute?' · stumm':'')):'kein LG-Signal am optischen Eingang';
+    if(g.on==='up.on'&&FX.upst)el.textContent='Status: '+(UPWHY[FX.upst.why]||'?')});
+  // Preamp je Eingang
+  const pc=$('prech'),pre=FX.pre||[];if(pc.dataset.n!=pre.length){pc.dataset.n=pre.length;pc.innerHTML=pre.map((p,i)=>'<div class="rng"><div class="hd"><span>Eingang '+(i+1)+esc(chLbl(i))+'</span><span class="v" id="prev'+i+'"></span></div><input type="range" data-pre="'+i+'" min="-30" max="12" step="0.5"></div>').join('');
+    qa('[data-pre]').forEach(r=>r.oninput=()=>{$('prev'+r.dataset.pre).textContent=fmt(r.value,'dB');fxSet('pre',r.value,{c:r.dataset.pre})})}
+  pre.forEach((p,i)=>{const r=document.querySelector('[data-pre="'+i+'"]');if(r&&document.activeElement!==r){r.value=p;$('prev'+i).textContent=fmt(p,'dB')}});
+  limRender()}
+// Limiter je Ausgang (in der Karte "Ausgänge")
+function limRender(){(FX&&FX.lim||[]).forEach(l=>{const box=$('lim-'+l.o);if(!box)return;
+  if(!box.dataset.init){box.dataset.init=1;box.innerHTML='<div class="lh">Limiter <button class="sw sm" data-lim="'+l.o+'"></button><span class="gr" id="limg'+l.o+'"></span></div><div class="rng"><div class="hd"><span class="src">Schwelle</span><span class="v" id="limt'+l.o+'"></span></div><input type="range" min="-30" max="0" step="0.5" data-limt="'+l.o+'"></div>'+
+      '<div class="rng"><div class="hd"><span class="src">Release</span><span class="v" id="limr'+l.o+'"></span></div><input type="range" min="10" max="1000" step="10" data-limr="'+l.o+'"></div>';
+    box.querySelector('[data-lim]').onclick=e=>{const b=e.target,on=!b.classList.contains('on');setSw(b,on);fxSet('lim.on',on?1:0,{o:l.o})};
+    const t=box.querySelector('[data-limt]'),r=box.querySelector('[data-limr]');t.oninput=()=>{$('limt'+l.o).textContent=fmt(t.value,'dB');fxSet('lim.thr',t.value,{o:l.o})};r.oninput=()=>{$('limr'+l.o).textContent=r.value+' ms';fxSet('lim.rel',r.value,{o:l.o})}}
+  setSw(box.querySelector('[data-lim]'),l.on);const t=box.querySelector('[data-limt]'),r=box.querySelector('[data-limr]');
+  if(document.activeElement!==t){t.value=l.thr;$('limt'+l.o).textContent=fmt(l.thr,'dB')}if(document.activeElement!==r){r.value=l.rel;$('limr'+l.o).textContent=l.rel+' ms'}
+  box.title=l.link?'Gekoppelt in Gruppe '+l.link+' (Einstellung gilt für die ganze Gruppe)':''})}
+function limLive(){if(!S||!S.gr)return;S.gr.forEach((g,o)=>{const el=$('limg'+o);if(el)el.textContent=g>0.05?'−'+g.toFixed(1)+' dB':''})}
+setInterval(fxLoad,10000);
+
+// ---- IR-Fernbedienung (/api/ir) ----
+let IR=null,irPoll=0;
+const IRACT=()=>{const vn=IR?IR.volNoun:1;return[['Lautstärke +',vn,2,0x10,0],['Lautstärke −',vn,3,0x10,0],['Stumm ein/aus',2,4,0,0],['Preset vor',6,2,4,0],['Preset zurück',6,3,4,0],['Preset …',6,5,0,-1],
+  ['Eingang wechseln',7,2,4,0],['Loudness ein/aus',3,4,0,0],['Leveller ein/aus',5,4,0,0],['Crossfeed ein/aus',4,4,0,0],['EQ-Bypass ein/aus',9,4,0,0],
+  ['Psycho-Bass ein/aus',41,4,0,0],['Subharmonic ein/aus',57,4,0,0],['Röhre ein/aus',70,4,0,0],['Upmixer ein/aus',35,4,0,0],['LG Sound Sync ein/aus',10,4,0,0]]};
+function irName(c){const a=IRACT().find(x=>x[1]===c.noun&&x[2]===c.act&&(x[5]===undefined));const m=IRACT().find(x=>x[1]===c.noun&&x[2]===c.act);
+  if(c.noun===6&&c.act===5)return'Preset '+(c.val+1);return m?m[0]:'Noun '+c.noun+' / Aktion '+c.act}
+function irProto(p){return['','NEC','RC5','RC6','Signatur'][p]||'?'}
+function irLoad(){if(!$('ircard').open)return;fetch('/api/ir',{cache:'no-store'}).then(r=>r.json()).then(j=>{IR=j;irRender()}).catch(()=>{})}
+function irRender(){if(!IR||!IR.online)return;$('irinfo').innerHTML=kv([['Empfänger',IR.slot>=0?'an GPIO '+IR.pin+' der DSPi':'nicht eingerichtet'],['Tasten',IR.cmds.length+' von 16']]);
+  const ps=$('irpin');if(!ps.dataset.init){ps.dataset.init=1;ps.innerHTML=Array.from({length:30},(_,i)=>'<option value="'+i+'">GP'+i+'</option>').join('')}if(IR.slot>=0&&document.activeElement!==ps)ps.value=String(IR.pin);
+  $('irrxdel').style.display=IR.slot>=0?'':'none';
+  const as=$('iract');if(!as.dataset.init){as.dataset.init=1;as.innerHTML=IRACT().map((a,i)=>'<option value="'+i+'">'+a[0]+'</option>').join('');$('irpre').innerHTML=Array.from({length:10},(_,i)=>'<option value="'+i+'">P'+(i+1)+'</option>').join('')}
+  $('irlist').innerHTML=IR.cmds.map(c=>'<div><span>'+esc(irName(c))+'</span><small>'+irProto(c.proto)+' '+(c.code>>>0).toString(16).toUpperCase()+'</small><button data-irdel="'+c.n+'" title="löschen">✕</button></div>').join('')||'<div class="hint" style="border:0;background:none;padding:0">Noch keine Tasten angelernt.</div>';
+  qa('[data-irdel]').forEach(b=>b.onclick=()=>{if(!confirm('Taste löschen?'))return;irPost({action:'del',n:b.dataset.irdel}).then(irLoad)})}
+function irPost(o){return fetch('/api/ir',{method:'POST',body:new URLSearchParams(o)}).then(r=>r.text().then(t=>{$('irmsg').style.color=r.ok?'':'var(--red)';$('irmsg').textContent=r.ok?'':t;return r.ok}))}
+$('iract').onchange=()=>{$('irpre').style.display=IRACT()[+$('iract').value][5]<0?'':'none'};
+$('irrx').onclick=()=>{$('irmsg').textContent='Richte Empfänger ein …';irPost({action:'rx',pin:$('irpin').value}).then(ok=>{if(ok)$('irmsg').textContent='Empfänger eingerichtet.';irLoad()})};
+$('irrxdel').onclick=()=>{if(confirm('IR-Empfänger entfernen? Angelernte Tasten bleiben gespeichert.'))irPost({action:'rx',pin:-1}).then(irLoad)};
+$('irlearn').onclick=()=>{if(!IR)return;if(IR.slot<0){$('irmsg').textContent='Erst den Empfänger einrichten.';return}
+  const used=IR.cmds.map(c=>c.n),free=[...Array(16).keys()].find(i=>!used.includes(i));if(free===undefined){$('irmsg').textContent='Alle 16 Plätze belegt.';return}
+  const a=IRACT()[+$('iract').value],val=a[5]<0?+$('irpre').value:a[4];
+  irPost({action:'learn'}).then(ok=>{if(!ok)return;$('irmsg').style.color='';$('irmsg').textContent='Jetzt die Taste auf der Fernbedienung drücken … (10 s)';clearInterval(irPoll);
+    irPoll=setInterval(()=>fetch('/api/ir?learn=1',{cache:'no-store'}).then(r=>r.json()).then(j=>{if(j.state===2){clearInterval(irPoll);$('irmsg').textContent='Erkannt ('+irProto(j.proto)+'), speichere …';
+        irPost({action:'set',n:free,noun:a[1],act:a[2],flags:a[3],val:val,proto:j.proto,code:j.code}).then(ok=>{if(ok)$('irmsg').textContent='„'+a[0]+(a[5]<0?' '+(val+1):'')+'“ angelernt.';irLoad()})}
+      else if(j.state===3||j.state===0){clearInterval(irPoll);$('irmsg').textContent='Keine Taste erkannt (Zeit abgelaufen).'}}).catch(()=>{}),300)})};
+$('ircard').addEventListener('toggle',()=>{if($('ircard').open)irLoad()});
+
 // ---- Live-Abbild des Displays (Bedienungsseite) ----
 let LIVE=null,liveKey='',dLast=0;
 function liveCheck(c){const L=c.layout,k=L.active+'|'+JSON.stringify(L.slots);if(k===liveKey)return;liveKey=k;
@@ -794,9 +919,9 @@ function liveCheck(c){const L=c.layout,k=L.active+'|'+JSON.stringify(L.slots);if
 function dLoop(t){requestAnimationFrame(dLoop);if(document.hidden||t-dLast<33)return;dLast=t;mvUpdate();
   if(LIVE&&$('tab-bedienung').classList.contains('on'))lRender($('dcv'),LIVE,false)}
 requestAnimationFrame(dLoop);
-function curVol(){return +$('slider').value}
-function setVol(v){if(!S)return;const mn=+$('slider').min,mx=S.max;v=Math.round(Math.max(mn,Math.min(mx,v))*2)/2;if(v===curVol()&&v===S.vol)return;
-  drag=Date.now();$('slider').value=v;showVol(v);S.vol=v;send('vol',v)}
+function curVol(){return S?+S.vol:0}
+function setVol(v){if(!S)return;const mn=Math.max(S.min,-60),mx=S.max;v=Math.round(Math.max(mn,Math.min(mx,v))*2)/2;if(v===S.vol)return;
+  drag=Date.now();dragVol=v;S.vol=v;send('vol',v)}
 (function(){const c=$('dcv');let px=null,moved=false,v0=0,acc=0;
   c.addEventListener('wheel',ev=>{if(!S)return;ev.preventDefault();acc+=ev.deltaY;while(Math.abs(acc)>=50){setVol(curVol()+(acc<0?.5:-.5));acc-=Math.sign(acc)*50}},{passive:false});
   c.addEventListener('pointerdown',ev=>{px=ev.clientX;moved=false;v0=curVol();try{c.setPointerCapture(ev.pointerId)}catch(e){}});
@@ -811,6 +936,7 @@ const HCH=[{t:'RAM intern',u:'kB',s:[[0,'frei','#ff7a1a'],[1,'größter Block','
   {t:'DSPi USB-Puffer · Clips',u:'%',s:[[8,'Puffer','#4caf50']],min:0,max:100,clips:9}];
 let HD=null,hRange='d',hT=0,hFetched=0;
 function hLoad(){if(!$('histcard').open)return;fetch('/api/history?r='+hRange,{cache:'no-store'}).then(r=>r.json()).then(j=>{HD=j;hFetched=Date.now();hDrawAll()}).catch(()=>{})}
+function hClipNames(r){const m=((r[10]||0)&0xFFFF)|(((r[11]||0)&0xFFFF)<<16);if(!m)return'';const nIn=S&&S.nIn||2,n=[];for(let c=0;c<32;c++)if(m&(1<<c)){const nm=C&&C.chNames&&C.chNames[c];n.push(nm||(c<nIn?(c==0?'L':c==1?'R':'E'+(c+1)):'A'+(c-nIn+1)))}return' ('+n.join(', ')+')'}
 function hTime(i){const n=HD.d.length;return hFetched-(HD.age+(n-1-i)*HD.step)*1000}
 function hFmtT(t,long){const d=new Date(t),p=x=>String(x).padStart(2,'0');return(long||hRange==='w'?['So','Mo','Di','Mi','Do','Fr','Sa'][d.getDay()]+' '+p(d.getDate())+'.'+p(d.getMonth()+1)+'. ':'')+p(d.getHours())+':'+p(d.getMinutes())}
 function hDrawAll(){const box=$('hcharts');if(!HD)return;if(box.children.length!==HCH.length){box.innerHTML=HCH.map((c,i)=>'<div class="hc"><div class="ht"><span>'+c.t+' ('+c.u+')</span><b id="hv'+i+'"></b></div><canvas data-h="'+i+'"></canvas><div class="tip"></div></div>').join('');
@@ -831,7 +957,7 @@ function hDraw(i,mx){const cv=document.querySelector('#hcharts canvas[data-h="'+
   if(c.clips!==undefined){k.fillStyle='#e53935';HD.d.forEach((r,j)=>{if(r[c.clips]>0){const x=xOf(hTime(j));k.fillRect(x-1,B-6,2,6)}})}
   c.s.forEach(q=>{k.strokeStyle=q[2];k.lineWidth=1.5;k.beginPath();let pen=false;HD.d.forEach((r,j)=>{const v=r[q[0]];if(v===null){pen=false;return}const x=xOf(hTime(j)),y=yOf(v*(q[3]||1));pen?k.lineTo(x,y):k.moveTo(x,y);pen=true});k.stroke()});
   const tip=cv.parentNode.querySelector('.tip'),hv=$('hv'+i),n=HD.d.length;
-  const fmtRow=j=>c.s.map(q=>{const v=HD.d[j][q[0]];return q[1]+' '+(v===null?'–':(q[3]?(v*q[3]).toFixed(1):v))}).join('  ·  ')+(c.clips!==undefined&&HD.d[j][c.clips]?'  ·  Clips '+HD.d[j][c.clips]:'');
+  const fmtRow=j=>c.s.map(q=>{const v=HD.d[j][q[0]];return q[1]+' '+(v===null?'–':(q[3]?(v*q[3]).toFixed(1):v))}).join('  ·  ')+(c.clips!==undefined&&HD.d[j][c.clips]?'  ·  Clips '+HD.d[j][c.clips]+hClipNames(HD.d[j]):'');
   hv.textContent=n?fmtRow(n-1):'';
   if(mx===null||!n||mx<L){tip.style.display='none';return}
   const tt=t0+(mx-L)/(R-L)*span;let best=0,bd=Infinity;for(let j=0;j<n;j++){const dd=Math.abs(hTime(j)-tt);if(dd<bd){bd=dd;best=j}}
@@ -895,7 +1021,8 @@ const TABS=['bedienung','eq','designer','einstellungen'];
 function showTab(t){if(!TABS.includes(t))t='bedienung';
   TABS.forEach(x=>{const on=x===t;$('tab-'+x).classList.toggle('on',on);
     qa('#tab-'+x+' > details.card, #tab-'+x+' > .stack > details.card').forEach(d=>{if(d.open!==on)d.open=on})});
-  qa('.nav a').forEach(a=>a.classList.toggle('on',a.dataset.tab===t))}
+  qa('.nav a').forEach(a=>a.classList.toggle('on',a.dataset.tab===t));
+  if(t==='bedienung'){fxTouch=0;setTimeout(fxLoad,50)}}
 addEventListener('hashchange',()=>showTab(location.hash.slice(1)));
 showTab(location.hash.slice(1));
 poll();loadConfig();loadRadioList();setTimeout(cfgLoop,5000);

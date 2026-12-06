@@ -26,6 +26,7 @@ enum Type : uint8_t {
   T_RECT,          // Rechteck (size = Eckenradius)
   T_LINE,          // Linie von (x,y) nach (x+w, y+h), size = Staerke
   T_IMAGE,         // PNG aus dem FFat (text = Dateiname)
+  T_SPECTRUM,      // Spektrum (RTA) eines Kanals, text = "i1" / "o3"; c1 Balken, c2 Spitzen (F1)
   T_MAX
 };
 enum Cond : uint8_t { C_ALWAYS, C_RADIO_ON, C_RADIO_OFF, C_COUNT };
