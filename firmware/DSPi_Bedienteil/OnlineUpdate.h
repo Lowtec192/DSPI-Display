@@ -20,6 +20,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include "GithubCerts.h"
+#include <esp_heap_caps.h>
 
 #ifndef FW_BOARD
 #define FW_BOARD "tdisplay-s3"     // Schluessel in release.json
@@ -111,6 +112,19 @@ inline void prepare(WiFiClientSecure& c, HTTPClient& http) {
   http.useHTTP10(true);  // kein chunked encoding
 }
 
+// Genauer Grund des letzten Verbindungsfehlers (TLS-Meldung + freies internes RAM) fuer Web/Seriell
+inline String& netDetail() { static String d; return d; }
+inline void noteNetError(WiFiClientSecure& c, int code) {
+  char e[96] = "";
+  c.lastError(e, sizeof e);
+  char d[200];
+  snprintf(d, sizeof d, "HTTP %d, TLS: %s, RAM intern %u kB frei, Block %u kB", code, e[0] ? e : "-",
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+  netDetail() = d;
+  Serial.printf("[Update] Verbindung fehlgeschlagen: %s\n", d);
+}
+
 // kleiner HTTPS-GET (release.json); Rueckgabe HTTP-Status oder negativer Fehler
 inline int githubGet(const String& url, String& body, size_t maxLen) {
   WiFiClientSecure c;
@@ -118,6 +132,7 @@ inline int githubGet(const String& url, String& body, size_t maxLen) {
   prepare(c, http);
   if (!http.begin(c, url)) return -100;
   int code = http.GET();
+  if (code < 0) noteNetError(c, code); else netDetail() = "";
   if (code == 200) {
     Stream* s = http.getStreamPtr();
     int total = http.getSize();
@@ -211,6 +226,7 @@ class Updater {
     prepare(c, http);
     if (!http.begin(c, urlRelease(version, r.file))) return fail(E_NET);
     code = http.GET();
+    if (code < 0) noteNetError(c, code);
     if (code != 200) { http.end(); return fail(code == 404 ? E_NO_FILE : E_NET); }
     int len = http.getSize();
     if (len <= 0 || (uint32_t)len != r.size || !Update.begin(len)) { http.end(); return fail(E_SIZE); }

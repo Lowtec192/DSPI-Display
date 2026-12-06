@@ -751,11 +751,13 @@ function ouLoad(){fetch('/api/online',{cache:'no-store'}).then(r=>r.json()).then
   else if(o.latest)rows.push(['Neueste',o.latest+(o.newer?'  –  neu ('+(o.size/1048576).toFixed(2)+' MB)':'  –  aktuell')]);
   if(o.checked_s!=null&&!o.checking)rows.push(['Geprüft',ago(o.checked_s)]);
   if(o.error)rows.push(['Hinweis',o.error]);
+  if(o.detail&&(o.error||o.install_error))rows.push(['Details',o.detail]);
   if(o.install_error)rows.push(['Update '+(o.install_version||''),o.install_error]);
   if(!o.repo)rows.push(['Online-Update','aus (FW_REPO leer)']);
   $('ouInfo').innerHTML=kv(rows);$('ouDaily').checked=!!o.daily;
   $('ouInst').style.display=o.newer&&!o.installing?'':'none';$('ouInst').textContent='Auf '+(o.latest||'')+' aktualisieren';
   $('ouRel').href=o.latest?`${o.releases}/tag/v${o.latest}`:o.releases;
+  if(!o.checking&&$('oumsg').textContent.startsWith('prüfe'))$('oumsg').textContent='';
   clearTimeout(ouT);if(o.checking)ouT=setTimeout(ouLoad,1500)}).catch(()=>{})}
 $('ouChk').onclick=()=>fetch('/api/online',{method:'POST',body:new URLSearchParams({action:'check'})}).then(()=>{$('oumsg').textContent='prüfe GitHub …';setTimeout(ouLoad,600)});
 $('ouDaily').onchange=()=>fetch('/api/online',{method:'POST',body:new URLSearchParams({daily:$('ouDaily').checked?1:0})});

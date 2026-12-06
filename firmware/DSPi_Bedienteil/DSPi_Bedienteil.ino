@@ -1568,6 +1568,7 @@ void sendOnline() {
   if (fwUpd.error().length()) j.str("error", fwUpd.error().c_str());
   if (fwUpd.pendingVer.length()) j.str("installing", fwUpd.pendingVer.c_str());
   if (fwUpd.lastErr) { j.str("install_error", oupd::errText(fwUpd.lastErr)); j.str("install_version", fwUpd.lastErrVer.c_str()); }
+  if (oupd::netDetail().length()) j.str("detail", oupd::netDetail().c_str());
   j.add("\"releases\":\"https://github.com/%s/releases\",", FW_REPO);
   j.boolean("newer", fwUpd.newer(), false);
   j.add("}");
@@ -2926,7 +2927,12 @@ void setup() {
   tft.fillScreen(TFT_BLACK);
   analogWrite(PIN_LCD_BL, 0);       // Startanimation blendet die Beleuchtung selbst ein
   spr.setColorDepth(16);
-  spr.createSprite(320, 170);
+  // Bildpuffer (109 KB) ins PSRAM: im internen RAM fehlt er sonst fuer HTTPS (Online-Update,
+  // TLS braucht rund 45 KB am Stueck) und die S/PDIF-DMA-Puffer.
+  spr.setPsram(true);
+  if (!spr.createSprite(320, 170)) { spr.setPsram(false); spr.createSprite(320, 170); }
+  Serial.printf("RAM intern frei %u, groesster Block %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   netSetup();                       // verbindet im Hintergrund
   radioP.begin(PIN_SPDIF, prefs);   // spielt weiter, wenn es vor dem Ausschalten lief
