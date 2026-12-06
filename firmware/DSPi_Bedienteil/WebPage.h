@@ -645,9 +645,10 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==7)h+=lFlag(1,'gefüllt');
   p.innerHTML=h;
   p.querySelectorAll('[data-p]').forEach(inp=>{const k=inp.dataset.p;inp.oninput=inp.onchange=()=>{let v=inp.value;
-    if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}lChanged(k==='text')}});
+    if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}
+    if(k==='text')lList();lChanged()}});  // Eigenschaften nicht neu aufbauen, sonst verliert das Textfeld den Cursor
   p.querySelectorAll('[data-f]').forEach(cb=>cb.onchange=()=>{const b=+cb.dataset.f;e.flags=cb.checked?(e.flags|b):(e.flags&~b);lChanged()});
-  p.querySelectorAll('[data-ph]').forEach(b=>b.onclick=()=>{const t=p.querySelector('[data-p="text"]');e.text=(e.text+'{'+b.dataset.ph+'}').slice(0,47);t.value=e.text;lChanged(true)})}
+  p.querySelectorAll('[data-ph]').forEach(b=>b.onclick=()=>{const t=p.querySelector('[data-p="text"]');e.text=(e.text+'{'+b.dataset.ph+'}').slice(0,47);t.value=e.text;lList();lChanged();t.focus()})}
 function lSyncProps(){const e=LY.el[lSel];if(!e)return;$('lprops').querySelectorAll('[data-p]').forEach(inp=>{if(inp.type==='number'&&document.activeElement!==inp)inp.value=e[inp.dataset.p]})}
 let lLiveT=0,lLiveH=0;
 function lChanged(full){if(full){lList();lProps()}else lSyncProps();lDraw();if($('llive').checked)lLive()}
