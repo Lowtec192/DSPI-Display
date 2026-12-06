@@ -2368,7 +2368,7 @@ void drawMeters(int x0, int y0, int w, int h, bool labels = true, uint16_t outCo
     return y0 + h - (int)(f * h);
   };
   int yYel = yOf(-12), yRed = yOf(-3);
-  spr.setTextFont(1);
+  spr.setTextFont(1); spr.setTextSize(1);
   spr.setTextDatum(TC_DATUM);
   for (int i = 0; i < numMeters; i++) {
     if (i == 2) x += groupGap - gap;
@@ -2681,6 +2681,7 @@ void drawLayout(const lay::Layout& L) {
   for (int i = 0; i < L.n; i++) {
     const lay::El& e = L.el[i];
     if (!layVisible(e)) continue;
+    spr.setTextSize(1);   // jedes Element startet mit normaler Schriftgroesse (z. B. nach "MUTE" in doppelter Groesse)
     switch (e.type) {
       case lay::T_TEXT: layText(e); break;
       case lay::T_VOLUME: layVolume(e); break;
