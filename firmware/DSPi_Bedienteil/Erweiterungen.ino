@@ -608,7 +608,11 @@ void sendMatrix() {
   if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
   Json j(buf, 6144);
   int nIn = matrixInputs(), nOut = st.numOutputs;
-  j.add("{\"online\":true,\"nIn\":%d,\"nOut\":%d,\"outEn\":%u,\"gen\":%lu,\"x\":[", nIn, nOut, st.outEnabled, (unsigned long)matrixGen);
+  // Die Zeilen sind die Eingangskanaele 1..8; sie werden von der gerade gewaehlten Quelle gespeist
+  // (USB, S/PDIF, I2S ...). Wie viele davon die Quelle liefert, steht in INPUT.STATUS.
+  uint8_t is[12]; uint16_t isn = 0; int src = st.srcIdx == 0xFF ? 0 : st.srcIdx, act = 2;
+  if (dspiLink.get(dspi::INPUT_STATUS, 0, is, 12, &isn) == dspi::ST_OK && isn >= 2) { src = is[0]; act = is[1]; }
+  j.add("{\"online\":true,\"nIn\":%d,\"nOut\":%d,\"outEn\":%u,\"gen\":%lu,\"src\":%d,\"act\":%d,\"x\":[", nIn, nOut, st.outEnabled, (unsigned long)matrixGen, src, act);
   for (int i = 0; i < nIn; i++) {
     j.add("%s[", i ? "," : "");
     for (int o = 0; o < nOut; o++) {

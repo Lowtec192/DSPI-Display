@@ -275,10 +275,11 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 
 <div class="tab" id="tab-eq">
 <details class="full card needdspi" id="mxcard"><summary><h2>Routing-Matrix</h2></summary>
-  <div class="eqtop"><label><input type="checkbox" id="mxhide" checked> nur aktive Ausgänge</label><span class="src" style="flex:1">Klick = an/aus · Rechtsklick oder lange drücken = Pegel und Phase</span>
+  <div class="eqtop"><label class="src" style="display:flex;gap:6px;align-items:center">Quelle <select id="mxsrc"><option value="0">USB</option><option value="1">S/PDIF</option><option value="2">I2S</option></select></label><span class="src" id="mxsrcinfo"></span></div>
+  <div class="eqtop" style="margin-top:6px"><label><input type="checkbox" id="mxhide" checked> nur aktive Ausgänge</label><span class="src" style="flex:1">Klick = an/aus · Rechtsklick oder lange drücken = Pegel und Phase</span>
     <button id="mxrevert" title="Matrix und alle anderen Einstellungen auf den gespeicherten Stand des Presets zurücksetzen">Gespeichertes Preset laden</button></div>
   <div class="mxw" id="mxgrid"><div class="hint">Lade …</div></div>
-  <div class="hint">Zeilen = Eingänge, Spalten = Ausgänge; mehrere Eingänge auf einem Ausgang werden addiert. Pegel über 0 dB sind rot markiert. Änderungen wirken sofort; dauerhaft über „Speichern“ bei den Presets.</div>
+  <div class="hint">Zeilen = Eingangskanäle der DSPi, Spalten = Ausgänge. Die gewählte Quelle (USB, S/PDIF, I2S) speist die Eingangskanäle – eine Matrix für alle Quellen. Mehrere Eingänge auf einem Ausgang werden addiert. Pegel über 0 dB sind rot markiert. Änderungen wirken sofort; dauerhaft über „Speichern“ bei den Presets.</div>
 </details>
 
 <details class="full card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
@@ -1039,13 +1040,17 @@ setInterval(hLoad,60000);addEventListener('resize',()=>{if(HD)hDrawAll()});
 // ---- Routing-Matrix (/api/matrix) ----
 let MX=null,mxGen=-1,mxPop=null;
 function mxLoad(){if(!$('mxcard').open||mxPop)return;fetch('/api/matrix',{cache:'no-store'}).then(r=>r.json()).then(j=>{MX=j;mxGen=j.gen;mxRender()}).catch(()=>{})}
-function mxInName(i){const n=C&&C.chNames&&C.chNames[i];return(MX&&MX.nIn>2?'USB '+(i+1):(i==0?'L':'R'))+(n?' – '+n:'')}
+function mxInName(i){const n=C&&C.chNames&&C.chNames[i];return'Eingang '+(i+1)+(i<2?(i?' R':' L'):'')+(n?' – '+n:'')}
+const MXSRC=['USB','S/PDIF','I2S','ADAT','S/PDIF 2','S/PDIF 3','S/PDIF 4'];
 function mxOutName(o){const n=C&&C.chNames&&C.chNames[(S&&S.nIn||2)+o];return'A'+(o+1)+(n?'<small>'+esc(n)+'</small>':'')}
 function mxCell(x){if(!x)return'<td class="na">–</td>';const[en,ph,g]=x;return'<td class="'+(en?'on':'')+(en&&g>0?' hot':'')+'">'+(en?(g>0?'+':'')+(+g).toFixed(1).replace('.0','')+(ph?' Ø':''):'·')+'</td>'}
 function mxRender(){const box=$('mxgrid');if(!MX||!MX.online){box.innerHTML='<div class="hint">DSPi nicht verbunden.</div>';return}const hide=$('mxhide').checked,outs=[];
   for(let o=0;o<MX.nOut;o++)if(!hide||(MX.outEn>>o)&1)outs.push(o);
   let h='<table class="mx"><tr><th></th>'+outs.map(o=>'<th'+(((MX.outEn>>o)&1)?'':' style="opacity:.5"')+'>'+mxOutName(o)+'</th>').join('')+'</tr>';
-  for(let i=0;i<MX.nIn;i++)h+='<tr><th class="r">'+esc(mxInName(i))+'</th>'+outs.map(o=>mxCell(MX.x[i][o]).replace('<td','<td data-i="'+i+'" data-o="'+o+'"')).join('')+'</tr>';
+  const act=MX.act||2,sn=(C&&C.srcNames&&C.srcNames[MX.src])||MXSRC[MX.src]||'?';
+  $('mxsrcinfo').textContent=sn+' speist '+(act>1?'Eingang 1–'+act:'Eingang 1')+(act<MX.nIn?'  ·  Eingang '+(act+1)+'–'+MX.nIn+' sind bei dieser Quelle still (nur USB-8-Kanal bzw. I2S mit 4–8 Kanälen)':'');
+  if(document.activeElement!==$('mxsrc'))$('mxsrc').value=String(Math.min(MX.src,2));
+  for(let i=0;i<MX.nIn;i++)h+='<tr'+(i>=act?' style="opacity:.45" title="bei der aktuellen Quelle ohne Signal"':'')+'><th class="r">'+esc(mxInName(i))+'</th>'+outs.map(o=>mxCell(MX.x[i][o]).replace('<td','<td data-i="'+i+'" data-o="'+o+'"')).join('')+'</tr>';
   box.innerHTML=h+'</table>';
   qa('#mxgrid td[data-i]').forEach(td=>{const i=+td.dataset.i,o=+td.dataset.o;let lp=0,long=false;
     td.onpointerdown=ev=>{long=false;lp=setTimeout(()=>{long=true;mxEdit(i,o,td)},500)};td.onpointerup=td.onpointerleave=()=>clearTimeout(lp);
@@ -1064,6 +1069,7 @@ function mxRenderKeep(){const p=mxPop;mxPop=null;mxRender();mxPop=p}
 function mxClose(){if(mxPop){mxPop.remove();mxPop=null}}
 document.addEventListener('pointerdown',ev=>{if(mxPop&&!mxPop.contains(ev.target)&&!ev.target.closest('#mxgrid'))mxClose()});
 $('mxhide').onchange=mxRender;
+$('mxsrc').onchange=()=>{send('input',$('mxsrc').value);setTimeout(()=>{mxGen=-1;mxLoad()},700)};
 $('mxrevert').onclick=()=>{if(!confirm('Gespeichertes Preset neu laden? Alle ungespeicherten Änderungen (Matrix, EQ, Effekte …) gehen verloren.'))return;
   fetch('/api/matrix',{method:'POST',body:new URLSearchParams({action:'revert'})}).then(()=>{mxGen=-1;mxLoad();loadConfig()})};
 $('mxcard').addEventListener('toggle',()=>{if($('mxcard').open)mxLoad();else mxClose()});

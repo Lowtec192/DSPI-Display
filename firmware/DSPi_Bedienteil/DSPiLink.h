@@ -37,6 +37,7 @@ constexpr Cmd STORE_PRESET_ACTIVE = 0x0214;  // G 1
 constexpr Cmd STORE_DIRECTORY     = 0x0215;  // G 7, [0..1] = Belegungs-Bitmaske
 // INPUT
 constexpr Cmd INPUT_SOURCE        = 0x0310;  // GS 1: 0=USB, 1=S/PDIF, 2=I2S ...
+constexpr Cmd INPUT_STATUS        = 0x0311;  // G 12: [0] aktive Quelle, [1] aktive Eingangskanaele
 constexpr Cmd INPUT_SPDIF_RX_STATUS = 0x0320;// G 16, [0] = Zustand (2 = Locked)
 // ROUTE
 constexpr Cmd ROUTE_MATRIX_ROUTE  = 0x0510;  // GS 8, wValue = (Eingang << 8) | Ausgang
