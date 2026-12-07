@@ -646,6 +646,9 @@ function lGeom(e){const F1=e.flags&1;switch(e.type){
   case 10:return{x:e.x,y:e.y,w:Math.max(20,e.w),h:Math.max(10,e.h)};
   case 9:{const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth&&(w<=0||h<=0)){w=im.naturalWidth;h=im.naturalHeight}return{x:e.x,y:e.y,w:w>0?w:60,h:h>0?h:40}}}return null}
 function lFxGraphic(k,e){if(!e.fx||e.type<3)return;
+  if(e.type==5){const r=Math.max(1,e.size),st=r*3,s=e.fxs||1;k.save();k.fillStyle=c565(e.fxc||0);   // jeder Preset-Punkt einzeln
+    for(let j=0;j<10;j++){const x=e.x+j*st;k.globalAlpha=(e.fx==1?150:e.fx==2?110:165)/255;k.beginPath();
+      if(e.fx==1)k.arc(x+s,e.y+s,r,0,7);else k.arc(x,e.y,r+s+(e.fx==3?1:0),0,7);k.fill()}k.restore();return}
   if(e.type==8&&e.fx!=3){const s=e.fxs||1;k.save();k.strokeStyle=c565(e.fxc||0);if(e.fx==1){k.lineWidth=Math.max(1,e.size);k.beginPath();k.moveTo(e.x+s,e.y+s);k.lineTo(e.x+e.w+s,e.y+e.h+s)}
     else{k.lineWidth=Math.max(1,e.size)+2*s;k.beginPath();k.moveTo(e.x,e.y);k.lineTo(e.x+e.w,e.y+e.h)}k.stroke();k.restore();return}
   const g=lGeom(e);if(g)fxBoxW(k,e,g.x,g.y,g.w,g.h)}

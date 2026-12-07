@@ -2968,8 +2968,26 @@ bool elBox(const lay::El& e, int& x, int& y, int& w, int& h) {
   }
 }
 
+// halbtransparenter Kreis (zeilenweise mit fillRectAlpha)
+void fxCircle(int cx, int cy, int r, uint8_t alpha, uint16_t col) {
+  for (int dy = -r; dy <= r; dy++) {
+    int dx = (int)sqrtf((float)(r * r - dy * dy) + 0.5f);
+    spr.fillRectAlpha(cx - dx, cy + dy, 2 * dx + 1, 1, alpha, col);
+  }
+}
+
 void elFx(const lay::El& e) {
   if (!e.fx || e.type == lay::T_TEXT || e.type == lay::T_VOLUME) return;
+  if (e.type == lay::T_DOTS) {   // jeder Preset-Punkt einzeln statt eines Kastens
+    int r = max(1, (int)e.size), step = r * 3, s = e.fxs;
+    for (int j = 0; j < 10; j++) {
+      int x = e.x + j * step;
+      if (e.fx == lay::FX_SHADOW) fxCircle(x + s, e.y + s, r, FX_A_SHADOW, e.fxc);
+      else if (e.fx == lay::FX_GLOW) fxCircle(x, e.y, r + s, FX_A_GLOW, e.fxc);
+      else fxCircle(x, e.y, r + s + 1, FX_A_BACK, e.fxc);
+    }
+    return;
+  }
   if (e.type == lay::T_LINE && e.fx != lay::FX_BACKDROP) {
     int s = e.fxs;
     if (e.fx == lay::FX_SHADOW) {
