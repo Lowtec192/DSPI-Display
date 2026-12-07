@@ -39,6 +39,7 @@ constexpr Cmd STORE_DIRECTORY     = 0x0215;  // G 7, [0..1] = Belegungs-Bitmaske
 constexpr Cmd INPUT_SOURCE        = 0x0310;  // GS 1: 0=USB, 1=S/PDIF, 2=I2S ...
 constexpr Cmd INPUT_SPDIF_RX_STATUS = 0x0320;// G 16, [0] = Zustand (2 = Locked)
 // ROUTE
+constexpr Cmd ROUTE_MATRIX_ROUTE  = 0x0510;  // GS 8, wValue = (Eingang << 8) | Ausgang
 constexpr Cmd ROUTE_OUTPUT_ENABLE = 0x0520;  // G 1, wValue = Ausgang
 constexpr Cmd ROUTE_OUTPUT_GAIN   = 0x0521;  // GS f32 dB, wValue = Ausgang
 constexpr Cmd ROUTE_OUTPUT_MUTE   = 0x0522;  // GS 1, wValue = Ausgang

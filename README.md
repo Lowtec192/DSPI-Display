@@ -93,6 +93,8 @@ Für Entwickler: Der Workflow `.github/workflows/firmware.yml` baut bei jedem Pu
 - **Limiter** je Ausgang (Schwelle, Release) mit Anzeige der Absenkung im Webinterface und als oranger Balken in der Pegelanzeige
 - **Spektrumanalyse**: neues Designer-Element „Spektrum“ (Terzbänder eines Eingangs oder Ausgangs) und Spektrum hinter der EQ-Kurve
 - **Clip-Anzeige je Kanal** (roter Rahmen am Pegelbalken, im Verlauf mit Kanalnamen), **Preamp je Eingang**, **Namen** von Gerät, Eingängen und Kanälen aus der DSPi
+- **Routing-Matrix** im Webinterface (Reiter Equalizer): Eingänge × Ausgänge mit Namen, Klick = an/aus, Rechtsklick/lange drücken = Pegel und Phase, Pegel über 0 dB rot; „Gespeichertes Preset laden“ macht alles rückgängig
+- Designer-Elemente **WLAN-Symbol** (Fächer oder Balken, weich animiert, Lauflicht beim Verbinden, „AP“ im Hotspot, rotes ✕ ohne Verbindung, optional dBm und Farbe nach Stärke) und **Zustandsbild**: eigene PNGs je Zustand (WLAN, Radio, Mute, Eingang, Preset, Clip) oder per Schwellwerttabelle für Zahlenwerte (WLAN-Signal, Lautstärke, Pegel, CPU, Temperatur, Puffer, Limiter) mit Hysterese; Bildstreifen werden als Animation abgespielt
 - **IR-Fernbedienung** über die DSPi: Empfänger (TSOP4838/VS1838B) an einem freien GPIO des RP2350-Zero, Tasten im Webinterface anlernen (Einstellungen → Fernbedienung); funktioniert auch ohne Bedienteil
 - **Verlauf** (Einstellungen): Speicher, WLAN, Radio-Puffer, DSPi-CPU/Temperatur/USB-Puffer und Clips über 24 h bzw. 7 Tage, dazu der Grund des letzten Neustarts
 - **MQTT** (z. B. ioBroker), Startanimation

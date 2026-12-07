@@ -62,6 +62,7 @@ void handleNotifications() {
         if ((p = notifyField(off, size, v, 4648, 1))) st.leveller = *p;
         if (notifyField(off, size, v, 4716, 1)) source = true;
         if (off >= 4088 && off < 4632) names = true;            // Kanalnamen
+        if (off < 708 && off + size > 132) matrixGen++;          // Kreuzungspunkte der Matrix
         if (off >= 5876 || (off >= 32 && off < 48) || (off >= 4732 && off < 4748)) fxChanged = true;
         break;
       }
@@ -77,7 +78,7 @@ void handleNotifications() {
   if (preset) {
     readPresetInfo(); readOutputs(); readNames(); limReadConfig();
     float v; if (dspiLink.getFloat(REQ_GET_VOL, &v) == dspi::ST_OK && isfinite(v) && isnan(volTarget)) st.volume = v;
-    fxChanged = true; dirty = true;
+    fxChanged = true; dirty = true; matrixGen++;
   } else if (names) { readNames(); buildMeters(); dirty = true; }
   if (source) { pollSource(); dirty = true; }
 }
@@ -470,4 +471,176 @@ void setupWebExtras() {
   web.on("/api/ir", HTTP_GET, []() { markWeb(); sendIr(); });
   web.on("/api/ir", HTTP_POST, []() { markWeb(); handleIrSet(); });
   web.on("/api/rta", []() { markWeb(); handleRtaWant(); });
+  web.on("/api/matrix", HTTP_GET, []() { markWeb(); sendMatrix(); });
+  web.on("/api/matrix", HTTP_POST, []() { markWeb(); handleMatrixSet(); });
+}
+
+// ======================= WLAN-Symbol ======================================
+// Stufe 0..4 aus dem RSSI; die Anzeige laeuft weich hinterher. Verbindet = Lauflicht, Hotspot = "AP",
+// getrennt = blinkendes rotes X.
+float wifiShown = 0; uint32_t wifiT = 0;
+int wifiLevelOf(int rssi) { return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0; }
+// 0..4 Stufe, 5 getrennt, 6 verbindet, 7 Hotspot (auch Quelle "wifi" der Zustandsbilder)
+int wifiState() {
+  if (apMode) return 7;
+  if (WiFi.status() == WL_CONNECTED) return wifiLevelOf(WiFi.RSSI());
+  return ncfg.ssid[0] ? 6 : 5;
+}
+uint16_t mix565(uint16_t a, uint16_t b, float t) {
+  t = constrain(t, 0.0f, 1.0f);
+  int r = ((a >> 11) & 31) + (int)((((b >> 11) & 31) - ((a >> 11) & 31)) * t);
+  int g = ((a >> 5) & 63) + (int)((((b >> 5) & 63) - ((a >> 5) & 63)) * t);
+  int bl = (a & 31) + (int)(((b & 31) - (a & 31)) * t);
+  return (r << 11) | (g << 5) | bl;
+}
+void drawWifi(const lay::El& e) {
+  uint32_t now = millis();
+  float dt = wifiT ? min(0.5f, (now - wifiT) / 1000.0f) : 0; wifiT = now;
+  int ws = wifiState(), w = max(8, (int)e.w), h = max(6, (int)e.h);
+  float target = ws <= 4 ? ws : 0;
+  if (wifiShown < target) wifiShown = min(target, wifiShown + 4 * dt); else wifiShown = max(target, wifiShown - 4 * dt);
+  uint16_t on = e.c1;
+  if ((e.flags & lay::F3) && ws <= 4) on = ws >= 3 ? 0x07E0 : ws == 2 ? 0xFFE0 : 0xFB20;
+  // Anteil 0..1 je Stufe (1..4); beim Verbinden ein Lauflicht
+  auto amount = [&](int i) -> float {
+    if (ws == 6) return ((now / 250) % 5) == (uint32_t)i ? 1.0f : 0.0f;
+    if (ws > 4) return 0;
+    return constrain(wifiShown - (i - 1), 0.0f, 1.0f);
+  };
+  if (e.flags & lay::F1) {   // Balken
+    int gap = max(1, w / 12), bw = max(1, (w - 3 * gap) / 4);
+    for (int i = 1; i <= 4; i++) {
+      int bh = h * i / 4, x = e.x + (i - 1) * (bw + gap), y = e.y + h - bh;
+      float a = amount(i);
+      spr.fillRect(x, y, bw, bh, e.c2);
+      if (a > 0) { int fh = max(1, (int)(bh * a)); spr.fillRect(x, y + bh - fh, bw, fh, on); }
+    }
+  } else {                   // Faecher: Punkt + drei Boegen
+    int cx = e.x + w / 2, cy = e.y + h - 1, th = max(1, h / 7);
+    float r1 = h / 4.0f;
+    spr.fillCircle(cx, cy - th / 2, max(1, (int)(r1 * 0.55f)), mix565(e.c2, on, amount(1)));
+    for (int i = 2; i <= 4; i++) {
+      int ro = (int)(h * i / 4.0f), ri = max(0, ro - th);
+      spr.fillArc(cx, cy, ro, ri, 225, 315, mix565(e.c2, on, amount(i)));
+    }
+  }
+  spr.setTextFont(1); spr.setTextSize(1);
+  if (ws == 7) { spr.setTextDatum(MC_DATUM); spr.setTextColor(e.c1); spr.drawString("AP", e.x + w / 2, e.y + h / 2); }
+  if (ws == 5 && (now / 500) % 2 == 0) {
+    spr.drawWideLine(e.x + 1, e.y + 1, e.x + w - 2, e.y + h - 2, 1.0f, M_RED);
+    spr.drawWideLine(e.x + w - 2, e.y + 1, e.x + 1, e.y + h - 2, 1.0f, M_RED);
+  }
+  if ((e.flags & lay::F2) && WiFi.status() == WL_CONNECTED) {
+    char t[12]; snprintf(t, sizeof t, "%d dBm", WiFi.RSSI());
+    spr.setTextDatum(BL_DATUM); spr.setTextColor(e.c1); spr.drawString(t, e.x + w + 3, e.y + h);
+  }
+}
+
+// ======================= Zustandsbild =====================================
+// Quelle -> Zahl; feste Zustaende sind Zahlen (z. B. Mute 0/1), die Tabelle gilt "ab Wert".
+bool stateValue(const char* src, float& v) {
+  if (!strcmp(src, "wifi")) { v = wifiState(); return true; }
+  if (!strcmp(src, "radio")) { radio::State r = radioP.state(); v = !radioP.on() ? 0 : r == radio::ERROR ? 2 : r == radio::PLAYING ? 1 : 3; return true; }
+  if (!strcmp(src, "mute")) { v = st.mute; return true; }
+  if (!strcmp(src, "input")) { if (st.srcIdx == 0xFF) return false; v = st.srcIdx; return true; }
+  if (!strcmp(src, "preset")) { v = st.preset + 1; return true; }
+  if (!strcmp(src, "clip")) { uint32_t now = millis(); bool c = (int32_t)(clipUntil - now) > 0; for (int i = 0; i < MAX_CH && !c; i++) c = chClipped(i, now); v = c; return true; }
+  if (!strcmp(src, "lim")) { float m = 0; for (int o = 0; o < 16; o++) m = max(m, limGR[o]); v = m; return true; }
+  if (!strcmp(src, "rssi")) { v = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : -100; return true; }
+  if (!strcmp(src, "vol")) { v = st.mute ? -128 : (isnan(volTarget) ? st.volume : volTarget); return true; }
+  if (!strcmp(src, "lvl")) { v = max(chl[0].lvl, chl[1].lvl); return true; }
+  if (!strcmp(src, "cpu")) { v = max(st.cpu0, st.cpu1); return true; }
+  if (!strcmp(src, "temp")) { if (isnan(sinfo.tempC)) return false; v = sinfo.tempC; return true; }
+  if (!strcmp(src, "rbuf")) { v = radioP.on() ? radioP.bufferPct() : 0; return true; }
+  return false;
+}
+int8_t stCur[lay::MAX_EL];   // aktuelle Zeile je Element (fuer die Hysterese)
+
+// waehlt die Tabellenzeile: groesste Schwelle <= Wert; nach unten erst Hysterese unterschreiten
+int stateRow(const lay::Layout& L, int idx, const lay::El& e) {
+  float v;
+  if (!e.rn || !stateValue(e.text, v)) return -1;
+  int best = -1;   // Zeile mit der groessten Schwelle <= Wert (Reihenfolge der Zeilen egal)
+  for (int r = 0; r < e.rn; r++) { int16_t th = L.rows[e.r0 + r].th; if (v >= th && (best < 0 || th > L.rows[e.r0 + best].th)) best = r; }
+  int cur = idx < lay::MAX_EL ? stCur[idx] : -1;
+  if (cur >= 0 && cur < e.rn && best < cur && e.font && v > L.rows[e.r0 + cur].th - e.font) best = cur;   // Hysterese
+  if (idx < lay::MAX_EL) stCur[idx] = best;
+  return best;
+}
+bool stateBox(const lay::Layout& L, const lay::El& e, int& x, int& y, int& w, int& h) {
+  for (int r = 0; r < e.rn; r++) {
+    const lay::Row& row = L.rows[e.r0 + r];
+    LGFX_Sprite* im = imgGet(row.file, 0, 0);
+    if (im) { x = e.x; y = e.y; w = im->width() / max(1, (int)row.frames); h = im->height(); return true; }
+  }
+  return false;
+}
+void drawStateImg(const lay::Layout& L, int idx, const lay::El& e) {
+  int r = stateRow(L, idx, e);
+  if (r < 0) return;
+  const lay::Row& row = L.rows[e.r0 + r];
+  LGFX_Sprite* im = imgGet(row.file, 0, 0);
+  if (!im) return;
+  if (row.frames <= 1) { im->pushSprite(&spr, e.x, e.y, IMG_KEY); return; }
+  int fw = im->width() / row.frames;
+  int fps = max(1, (int)e.size);
+  int fr = (millis() * fps / 1000) % row.frames;
+  spr.setClipRect(e.x, e.y, fw, im->height());
+  im->pushSprite(&spr, e.x - fr * fw, e.y, IMG_KEY);
+  spr.clearClipRect();
+}
+// fuer /api/state: Zustand der Quellen, damit die Vorschau im Browser dieselbe Zeile waehlt
+void jsonStates(Json& j) {
+  static const char* SRC[] = {"wifi", "radio", "mute", "input", "preset", "clip", "lim", "rssi", "vol", "lvl", "cpu", "temp", "rbuf"};
+  j.add("\"sv\":{");
+  bool first = true;
+  for (const char* s : SRC) { float v; if (!stateValue(s, v)) continue; j.add("%s\"%s\":%.1f", first ? "" : ",", s, v); first = false; }
+  j.add("},");
+}
+
+// ======================= Routing-Matrix ===================================
+// ROUTE.MATRIX_ROUTE, wValue = (Eingang << 8) | Ausgang, 8 Byte: an, Phase gedreht, 2x reserviert, f32 dB
+int matrixInputs() { return st.platform ? 8 : 2; }
+
+void sendMatrix() {
+  if (!st.online) { web.send(503, "application/json", "{\"online\":false}"); return; }
+  static char* buf = (char*)ps_malloc(6144);
+  if (!buf) { web.send(500, "text/plain", "kein Speicher"); return; }
+  Json j(buf, 6144);
+  int nIn = matrixInputs(), nOut = st.numOutputs;
+  j.add("{\"online\":true,\"nIn\":%d,\"nOut\":%d,\"outEn\":%u,\"gen\":%lu,\"x\":[", nIn, nOut, st.outEnabled, (unsigned long)matrixGen);
+  for (int i = 0; i < nIn; i++) {
+    j.add("%s[", i ? "," : "");
+    for (int o = 0; o < nOut; o++) {
+      uint8_t b[8]; uint16_t n = 0; float g = 0;
+      bool ok = dspiLink.get(dspi::ROUTE_MATRIX_ROUTE, (uint16_t)((i << 8) | o), b, 8, &n) == dspi::ST_OK && n == 8;
+      if (ok) memcpy(&g, b + 4, 4);
+      if (ok) j.add("%s[%u,%u,%.1f]", o ? "," : "", b[0], b[1], g); else j.add("%snull", o ? "," : "");
+    }
+    j.add("]");
+  }
+  j.add("]}");
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", buf);
+}
+
+// POST /api/matrix  in=&out=&en=&ph=&g=   |  action=revert (gespeichertes Preset neu laden)
+void handleMatrixSet() {
+  if (!st.online) { web.send(503, "text/plain", "DSPi nicht verbunden"); return; }
+  if (web.arg("action") == "revert") {
+    loadPreset(st.preset);   // wie die Preset-Knoepfe: laden, warten, Anzeige auffrischen
+    matrixGen++;
+    web.send(200, "text/plain", "ok");
+    return;
+  }
+  int i = web.arg("in").toInt(), o = web.arg("out").toInt();
+  if (i < 0 || i >= matrixInputs() || o < 0 || o >= st.numOutputs) { web.send(400, "text/plain", "Kreuzungspunkt?"); return; }
+  uint8_t b[8] = {0};
+  b[0] = web.arg("en").toInt() ? 1 : 0;
+  b[1] = web.arg("ph").toInt() ? 1 : 0;
+  float g = constrain(web.arg("g").toFloat(), -60.0f, 12.0f);
+  memcpy(b + 4, &g, 4);
+  int r = dspiLink.set(dspi::ROUTE_MATRIX_ROUTE, (uint16_t)((i << 8) | o), b, 8);
+  if (r == dspi::ST_OK) { matrixGen++; web.send(200, "text/plain", "ok"); }
+  else { char t[40]; snprintf(t, sizeof t, "abgelehnt (Code 0x%02X)", r & 0xFF); web.send(400, "text/plain", t); }
 }

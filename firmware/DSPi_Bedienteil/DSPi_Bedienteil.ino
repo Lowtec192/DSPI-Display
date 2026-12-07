@@ -243,6 +243,7 @@ uint32_t histClipMask = 0;      // Kanaele mit Clip seit dem letzten Verlaufspun
 uint16_t limMask = 0;           // Ausgaenge mit eingeschaltetem Limiter
 float limGR[16];                // aktuelle Absenkung je Ausgang in dB
 uint32_t limLastPoll = 0;
+uint32_t matrixGen = 0;   // steigt bei Aenderungen (auch per Benachrichtigung), Web laedt dann neu
 uint16_t rtaCentre[RTA_BANDS];  // Mittenfrequenzen der Terzbaender (Hz)
 bool rtaCentresOk = false;
 
@@ -1484,6 +1485,8 @@ void sendState() {
   for (int o = 0; o < st.numOutputs && o < 16; o++) j.add("%s%.1f", o ? "," : "", limGR[o]);
   { uint32_t cm = 0, now = millis(); for (int c = 0; c < MAX_CH; c++) if (chClipped(c, now)) cm |= 1u << c; j.add("],\"clipCh\":%lu,", (unsigned long)cm); }
   jsonRta(j);
+  jsonStates(j);
+  j.add("\"wifi\":{\"st\":%d,\"rssi\":%d},\"mxGen\":%lu,", wifiState(), WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0, (unsigned long)matrixGen);
   j.str("dev", devName);
   j.add("\"meters\":[");
   for (int i = 0; i < numMeters; i++) j.add("%s{\"c\":%u,\"l\":\"%s\"}", i ? "," : "", meters[i].ch, meters[i].label);
@@ -2816,7 +2819,7 @@ void layExpand(const char* in, char* out, size_t n) {
 // ---- Bilder (PNG im FFat, einmal dekodiert und im PSRAM zwischengespeichert) ----
 constexpr uint16_t IMG_KEY = 0x0821;   // Schluesselfarbe fuer transparente Bereiche
 struct ImgCache { char name[40] = ""; int16_t w = 0, h = 0; LGFX_Sprite* spr = nullptr; bool failed = false; };
-ImgCache imgCache[6];
+ImgCache imgCache[16];             // Zustandsbilder brauchen mehrere Bilder gleichzeitig
 LGFX_Sprite layBg(&tft);           // Hintergrundebene (siehe layBackground)
 bool layBgReady = false;
 uint32_t layBgHash = 0, imgGen = 0;
@@ -2843,7 +2846,7 @@ LGFX_Sprite* imgGet(const char* name, int w, int h) {
     if (!strcmp(c.name, name) && (w <= 0 || c.w == w) && (h <= 0 || c.h == h)) return c.failed ? nullptr : c.spr;
   // freien (oder aeltesten) Platz nehmen
   static int next = 0;
-  ImgCache& c = imgCache[next]; next = (next + 1) % 6;
+  ImgCache& c = imgCache[next]; next = (next + 1) % 16;
   if (c.spr) { c.spr->deleteSprite(); delete c.spr; }
   c = ImgCache();
   strlcpy(c.name, name, sizeof c.name);
@@ -2851,7 +2854,7 @@ LGFX_Sprite* imgGet(const char* name, int w, int h) {
   int ow, oh;
   if (!pngSize(path, ow, oh)) { c.failed = true; return nullptr; }
   if (w <= 0 || h <= 0) { w = ow; h = oh; }
-  w = min(w, 320); h = min(h, 240);
+  w = min(w, 1024); h = min(h, 240);   // breit: Bildstreifen fuer Animationen
   c.w = w; c.h = h;
   c.spr = new LGFX_Sprite(&tft);
   c.spr->setPsram(true);
@@ -2961,6 +2964,8 @@ bool elBox(const lay::El& e, int& x, int& y, int& w, int& h) {
     case lay::T_METERS: x = e.x; y = e.y; w = max(10, (int)e.w); h = max(8, (int)e.h) + ((e.flags & lay::F1) ? 11 : 0); return true;
     case lay::T_VOLBAR: case lay::T_RECT: x = e.x; y = e.y; w = e.w; h = e.h; return true;
     case lay::T_SPECTRUM: x = e.x; y = e.y; w = max(20, (int)e.w); h = max(10, (int)e.h); return true;
+    case lay::T_WIFI: x = e.x; y = e.y; w = max(8, (int)e.w); h = max(6, (int)e.h); return true;
+    case lay::T_STATE: return stateBox(layCurrent(), e, x, y, w, h);
     case lay::T_DOTS: { int r = max(1, (int)e.size); x = e.x - r; y = e.y - r; w = 27 * r + 2 * r + 1; h = 2 * r + 1; return true; }
     case lay::T_RADIOICON: { int sz = max(4, (int)e.size); x = e.x; y = e.y - sz / 2; w = sz; h = sz; return true; }
     case lay::T_IMAGE: { LGFX_Sprite* im = imgGet(e.text, e.w, e.h); if (!im) return false; x = e.x; y = e.y; w = im->width(); h = im->height(); return true; }
@@ -3048,6 +3053,8 @@ void drawLayout(const lay::Layout& L, int from = 0, int to = -1) {
         break;
       }
       case lay::T_SPECTRUM: drawSpectrum(e); break;
+      case lay::T_WIFI: drawWifi(e); break;
+      case lay::T_STATE: drawStateImg(L, i, e); break;
       default: break;
     }
   }

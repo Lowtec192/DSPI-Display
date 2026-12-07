@@ -27,6 +27,9 @@ enum Type : uint8_t {
   T_LINE,          // Linie von (x,y) nach (x+w, y+h), size = Staerke
   T_IMAGE,         // PNG aus dem FFat (text = Dateiname)
   T_SPECTRUM,      // Spektrum (RTA) eines Kanals, text = "i1" / "o3"; c1 Balken, c2 Spitzen (F1)
+  T_WIFI,          // WLAN-Symbol: w/h Groesse, c1 aktiv, c2 inaktiv; F1 Balken statt Faecher, F2 dBm, F3 Farbe nach Staerke
+  T_STATE,         // Zustandsbild: text = Quelle (wifi, radio, mute, input, preset, clip, rssi, vol, lvl, cpu, temp, rbuf, lim),
+                   // Tabelle in R-Zeilen (ab Wert -> Bild), font = Hysterese, size = Bilder/s bei Bildstreifen
   T_MAX
 };
 enum Cond : uint8_t { C_ALWAYS, C_RADIO_ON, C_RADIO_OFF, C_COUNT };
@@ -39,6 +42,10 @@ enum Cond : uint8_t { C_ALWAYS, C_RADIO_ON, C_RADIO_OFF, C_COUNT };
 enum Flag : uint8_t { F1 = 1, F2 = 2, F3 = 4 };
 
 constexpr int MAX_EL = 32, TEXT_LEN = 48, NAME_LEN = 24, SLOTS = 4;
+constexpr int MAX_ROWS = 20, ROW_FILE = 32;   // Tabellenzeilen aller Zustandsbilder eines Layouts
+
+// Zeile der Zustands-/Schwellwerttabelle: ab Wert th gilt Bild file (frames > 1 = Bildstreifen)
+struct Row { int16_t th = 0; uint8_t frames = 1; char file[ROW_FILE] = ""; };
 
 struct El {
   uint8_t type = 0, font = 1, size = 1, datum = 0, cond = 0, flags = 0;
@@ -46,6 +53,7 @@ struct El {
   uint16_t c1 = 0xFFFF, c2 = 0;
   uint8_t fx = 0, fxs = 1;     // Kontrast-Effekt und Staerke
   uint16_t fxc = 0;            // Effektfarbe
+  uint8_t r0 = 0, rn = 0;      // Tabellenzeilen (Zustandsbild): Start und Anzahl in Layout.rows
   char text[TEXT_LEN] = "";
 };
 enum Fx : uint8_t { FX_NONE, FX_SHADOW, FX_GLOW, FX_BACKDROP, FX_COUNT };
@@ -53,8 +61,9 @@ enum Fx : uint8_t { FX_NONE, FX_SHADOW, FX_GLOW, FX_BACKDROP, FX_COUNT };
 struct Layout {
   char name[NAME_LEN] = "Standard";
   uint16_t bg = 0;
-  uint8_t n = 0;
+  uint8_t n = 0, nr = 0;
   El el[MAX_EL];
+  Row rows[MAX_ROWS];
 };
 
 // ---------------- Standardlayout (entspricht der bisherigen Hauptanzeige) ----------------
@@ -98,6 +107,11 @@ inline void serialize(const Layout& L, String& out) {
     snprintf(line, sizeof line, "E|%u|%d|%d|%d|%d|%u|%u|%u|%u|%u|%04X|%04X|%s|%u|%u|%04X\n", e.type, e.x, e.y, e.w, e.h,
              e.font, e.size, e.datum, e.cond, e.flags, e.c1, e.c2, e.text, e.fx, e.fxs, e.fxc);
     out += line;
+    for (int r = 0; r < e.rn && e.r0 + r < L.nr; r++) {   // Tabelle des Zustandsbilds
+      const Row& w = L.rows[e.r0 + r];
+      snprintf(line, sizeof line, "R|%d|%u|%s\n", w.th, w.frames, w.file);
+      out += line;
+    }
   }
 }
 
@@ -114,6 +128,19 @@ inline bool parse(const char* text, Layout& L, char* err, size_t errLen) {
     if (len < 2 || l[1] != '|') continue;
     if (l[0] == 'N') { strlcpy(t.name, l + 2, sizeof t.name); continue; }
     if (l[0] == 'G') { t.bg = (uint16_t)strtoul(l + 2, nullptr, 16); continue; }
+    if (l[0] == 'R') {   // Tabellenzeile: gehoert zum Element davor
+      if (!t.n || t.nr >= MAX_ROWS) continue;
+      El& owner = t.el[t.n - 1];
+      if (!owner.rn) owner.r0 = t.nr;
+      else if (owner.r0 + owner.rn != t.nr) continue;   // nur zusammenhaengend
+      char* a = l + 2; char* b = strchr(a, '|'); if (!b) continue; *b++ = 0;
+      char* c = strchr(b, '|'); if (!c) continue; *c++ = 0;
+      Row& w = t.rows[t.nr++];
+      w.th = constrain(atoi(a), -32000, 32000); w.frames = constrain(atoi(b), 1, 32);
+      strlcpy(w.file, c, sizeof w.file);
+      owner.rn++;
+      continue;
+    }
     if (l[0] != 'E') continue;
     if (t.n >= MAX_EL) { snprintf(err, errLen, "Maximal %d Elemente", MAX_EL); return false; }
     // 13 Felder (der Text darf leer sein), optional 3 weitere fuer den Kontrast-Effekt

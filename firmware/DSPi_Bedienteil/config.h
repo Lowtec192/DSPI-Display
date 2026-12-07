@@ -6,7 +6,7 @@
 // ---------------- Firmware -------------------------------------------------
 // Versionsnummer dieses Standes. Hochzaehlen und nach main pushen -> die CI baut ein
 // GitHub-Release, das sich im Webinterface unter Einstellungen -> Firmware installieren laesst.
-#define FW_VERSION    "0.5.0"
+#define FW_VERSION    "0.6.0"
 // GitHub-Repo fuer das Online-Update ("" = aus, z. B. fuer einen eigenen Fork ohne Releases)
 #define FW_REPO       "Lowtec192/DSPI-Display"
 

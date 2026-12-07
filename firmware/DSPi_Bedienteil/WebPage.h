@@ -127,6 +127,14 @@ footer.credit a{color:var(--dim)}footer.credit a:hover{color:var(--acc)}
 .hc canvas{width:100%;height:110px;display:block;margin-top:4px;cursor:crosshair}
 .hc .tip{position:absolute;top:26px;pointer-events:none;background:#000d;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font-size:12px;white-space:nowrap;display:none;z-index:2}
 .seg{display:flex;gap:6px}.seg button{padding:5px 11px}
+.strow{display:grid;grid-template-columns:1fr 1.4fr 56px auto;gap:6px;align-items:center;margin-top:4px}.strow select,.strow input{padding:4px 6px;width:100%}
+#mxcard{order:2}.mxw{overflow:auto;margin-top:10px}.mx{border-collapse:separate;border-spacing:3px;font-size:13px}
+.mx th{color:var(--dim);font-weight:500;padding:2px 4px;white-space:nowrap;text-align:center}.mx th.r{text-align:right}
+.mx td{min-width:54px;height:38px;text-align:center;border:1px solid var(--line);border-radius:6px;background:var(--in);cursor:pointer;user-select:none;font-variant-numeric:tabular-nums;color:#556}
+.mx td.on{background:#3a2412;border-color:var(--acc);color:var(--txt)}.mx td.hot{border-color:var(--red);color:#ff8a80}.mx td.na{cursor:default;opacity:.3}
+.mx td.dim{opacity:.45}.mx td small{display:block;font-size:11px;color:var(--dim)}
+.mxpop{position:fixed;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;width:260px;box-shadow:0 8px 30px #000a}
+.mxpop .rng{border:0}
 .fxg{border-top:1px solid var(--line);padding:8px 0}.fxg:first-of-type{border-top:0}
 .fxg .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}.fxg .hd b{font-weight:500}
 .fxg .bd{margin-top:4px}.fxg.off .bd{display:none}.fxg .st{font-size:12px;color:var(--dim);margin-top:2px}
@@ -266,6 +274,13 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
 </div>
 
 <div class="tab" id="tab-eq">
+<details class="full card needdspi" id="mxcard"><summary><h2>Routing-Matrix</h2></summary>
+  <div class="eqtop"><label><input type="checkbox" id="mxhide" checked> nur aktive Ausgänge</label><span class="src" style="flex:1">Klick = an/aus · Rechtsklick oder lange drücken = Pegel und Phase</span>
+    <button id="mxrevert" title="Matrix und alle anderen Einstellungen auf den gespeicherten Stand des Presets zurücksetzen">Gespeichertes Preset laden</button></div>
+  <div class="mxw" id="mxgrid"><div class="hint">Lade …</div></div>
+  <div class="hint">Zeilen = Eingänge, Spalten = Ausgänge; mehrere Eingänge auf einem Ausgang werden addiert. Pegel über 0 dB sind rot markiert. Änderungen wirken sofort; dauerhaft über „Speichern“ bei den Presets.</div>
+</details>
+
 <details class="full card needdspi" id="eqcard"><summary><h2>Equalizer</h2></summary>
   <div class="eqtop"><select id="eqch"></select><label><input type="checkbox" id="eqlink" checked> <span id="eqlinkt">L/R gekoppelt</span></label><label title="Spektrum des Kanals hinter der EQ-Kurve (misst die DSPi)"><input type="checkbox" id="eqrta"> Spektrum</label><button id="eqreload" title="neu laden">&#x21bb;</button></div>
   <canvas id="eqc"></canvas>
@@ -284,7 +299,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
     <div class="lleft">
       <div class="lcvwrap"><canvas id="lcv" tabindex="0"></canvas></div>
       <div class="hint" style="margin-top:6px">Element anklicken und ziehen, Ecke unten rechts = Größe. Pfeiltasten verschieben um 1 px (mit Shift 5 px).</div>
-      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option><option value="10">Spektrum</option></select>
+      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option><option value="10">Spektrum</option><option value="11">WLAN-Symbol</option><option value="12">Zustandsbild</option></select>
         <button id="ladd">+ Element</button><label class="src" style="display:flex;align-items:center;gap:6px">Hintergrund <input type="color" id="lbg"></label></div>
       <div id="lelist"></div>
     </div>
@@ -411,6 +426,7 @@ function render(s){
     sel.value=String(sleepChoice)}
   if(s.radio)renderRadio(s.radio);
   limLive();
+  if(s.mxGen!==undefined&&s.mxGen!==mxGen&&$('mxcard').open&&!mxPop)mxLoad();
   $('foot').textContent=(s.fw||'DSPi nicht verbunden')+'  ·  CPU '+s.cpu+' %';
   $('hdr').textContent=s.online?((s.dev?s.dev+'  ·  ':'')+'P'+s.preset+(s.presetName?' '+s.presetName:'')+'  ·  '+s.source+'  ·  '+(s.mute?'MUTE':(+s.vol).toFixed(1)+' dB')):(s.ap?'WLAN-Setup':'DSPi nicht verbunden');
 }
@@ -590,7 +606,7 @@ window.addEventListener('resize',()=>{if(EQ)drawEq()});
   const up=()=>{eqDrag=null};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up)})();
 
 // ---- Homescreen-Designer ----
-const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild',10:'Spektrum'};
+const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild',10:'Spektrum',11:'WLAN-Symbol',12:'Zustandsbild'};
 // Schriften wie am Gerät: [Name, Hoehe am Geraet, CSS-Groesse, fett, mono]
 const LF=[['Klein 6×8',8,8,0,1],['Normal 16',16,13,0,0],['Groß 26',26,21,0,0],['7-Segment 48 (Ziffern)',48,44,1,1],['Sans 9',22,13,0,0],['Sans 12',29,17,0,0],['Sans 18',42,25,0,0],['Sans 24',56,33,0,0],['Sans fett 9',22,13,1,0],['Sans fett 12',29,17,1,0],['Sans fett 18',42,25,1,0],['Sans fett 24',56,33,1,0]];
 const LD=[[0,'oben links'],[1,'oben Mitte'],[2,'oben rechts'],[4,'Mitte links'],[5,'Mitte'],[6,'Mitte rechts'],[8,'unten links'],[9,'unten Mitte'],[10,'unten rechts']];
@@ -602,9 +618,10 @@ function h565(h){const r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),b
 function lParse(t){const L={name:'Layout',bg:0,el:[]};t.split('\n').forEach(l=>{l=l.replace(/\r$/,'');if(l.startsWith('N|'))L.name=l.slice(2);else if(l.startsWith('G|'))L.bg=parseInt(l.slice(2),16)||0;
   else if(l.startsWith('E|')){const f=l.slice(2).split('|');if(f.length<13)return;const n=f.slice(0,10).map(Number);
     L.el.push({type:n[0],x:n[1],y:n[2],w:n[3],h:n[4],font:n[5],size:n[6],datum:n[7],cond:n[8],flags:n[9],c1:parseInt(f[10],16),c2:parseInt(f[11],16),text:f[12]||'',
-      fx:f.length>=16?(+f[13]||0):0,fxs:f.length>=16?Math.max(1,Math.min(3,+f[14]||1)):1,fxc:f.length>=16?(parseInt(f[15],16)||0):0})}});return L}
+      fx:f.length>=16?(+f[13]||0):0,fxs:f.length>=16?Math.max(1,Math.min(3,+f[14]||1)):1,fxc:f.length>=16?(parseInt(f[15],16)||0):0,rows:[]})}
+  else if(l.startsWith('R|')&&L.el.length){const f=l.slice(2).split('|');if(f.length>=3)L.el[L.el.length-1].rows.push({th:+f[0]||0,frames:Math.max(1,+f[1]||1),file:f.slice(2).join('|')})}});return L}
 function lSer(L){const hx=v=>(v&0xFFFF).toString(16).toUpperCase().padStart(4,'0'),cl=s=>String(s).replace(/[|\n\r]/g,' ');
-  return 'N|'+cl(L.name).slice(0,23)+'\nG|'+hx(L.bg)+'\n'+L.el.map(e=>['E',e.type,e.x,e.y,e.w,e.h,e.font,e.size,e.datum,e.cond,e.flags,hx(e.c1),hx(e.c2),cl(e.text).slice(0,47),e.fx||0,e.fxs||1,hx(e.fxc||0)].join('|')).join('\n')+'\n'}
+  return 'N|'+cl(L.name).slice(0,23)+'\nG|'+hx(L.bg)+'\n'+L.el.map(e=>['E',e.type,e.x,e.y,e.w,e.h,e.font,e.size,e.datum,e.cond,e.flags,hx(e.c1),hx(e.c2),cl(e.text).slice(0,47),e.fx||0,e.fxs||1,hx(e.fxc||0)].join('|')+(e.rows||[]).map(r=>'\nR|'+Math.round(r.th)+'|'+(r.frames||1)+'|'+cl(r.file).slice(0,31)).join('')).join('\n')+'\n'}
 function lExpand(t){const r=S&&S.radio||{},d=new Date(),p2=n=>String(n).padStart(2,'0');
   const V={pnum:S?S.preset:1,pname:S?S.presetName:'',station:r.on?r.name:'',title:r.on?r.title:'',rstate:r.on?r.state:'aus',input:S?S.source:'',
     source:r.on?(r.err?'Radio  '+r.err:r.state==='spielt'?'Radio  '+r.name:'Radio  '+r.state):(S?S.source:''),
@@ -644,6 +661,8 @@ function lGeom(e){const F1=e.flags&1;switch(e.type){
   case 6:{const s=Math.max(4,e.size);return{x:e.x,y:e.y-s/2,w:s,h:s}}
   case 8:return{x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h),w:Math.abs(e.w)+1,h:Math.abs(e.h)+1};
   case 10:return{x:e.x,y:e.y,w:Math.max(20,e.w),h:Math.max(10,e.h)};
+  case 11:return{x:e.x,y:e.y,w:Math.max(8,e.w),h:Math.max(6,e.h)};
+  case 12:{const r=stRowFor(e,true),im=r&&lImg(r.file);if(im&&im.complete&&im.naturalWidth)return{x:e.x,y:e.y,w:im.naturalWidth/(r.frames||1),h:im.naturalHeight};return{x:e.x,y:e.y,w:32,h:32}}
   case 9:{const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth&&(w<=0||h<=0)){w=im.naturalWidth;h=im.naturalHeight}return{x:e.x,y:e.y,w:w>0?w:60,h:h>0?h:40}}}return null}
 function lFxGraphic(k,e){if(!e.fx||e.type<3)return;
   if(e.type==5){const r=Math.max(1,e.size),st=r*3,s=e.fxs||1;k.save();k.fillStyle=c565(e.fxc||0);   // jeder Preset-Punkt einzeln
@@ -696,6 +715,10 @@ function lRender(c,L,ed){
         const fa=Math.max(0,Math.min(1,(a+72)/72)),fp=Math.max(0,Math.min(1,(p+72)/72)),x0=e.x+Math.floor(j*bw),x1=e.x+Math.floor((j+1)*bw)-1,ww=Math.max(1,x1-x0+1);
         k.fillStyle=c565(e.c1);if(fa>0)k.fillRect(x0,e.y+h-fa*h,ww,fa*h);if((e.flags&1)&&fp>0){k.fillStyle=c565(e.c2);k.fillRect(x0,e.y+h-fp*h,ww,1)}}
       b={x:e.x,y:e.y,w:w,h:h}}
+    else if(e.type==11){b=wifiDraw(k,e)}
+    else if(e.type==12){const r=stRowFor(e,ed),im=r&&lImg(r.file);if(im&&im.complete&&im.naturalWidth){const fr=r.frames||1,fw=im.naturalWidth/fr,h=im.naturalHeight,n=fr>1?Math.floor(Date.now()*Math.max(1,e.size)/1000)%fr:0;
+        k.drawImage(im,n*fw,0,fw,h,e.x,e.y,fw,h);b={x:e.x,y:e.y,w:fw,h:h}}
+      else{b={x:e.x,y:e.y,w:32,h:32};if(ed){k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,32,32);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.rows&&e.rows.length?'kein Bild':'Tabelle',e.x+2,e.y+16)}}}
     else if(e.type==9){const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth){if(w<=0||h<=0){w=im.naturalWidth;h=im.naturalHeight}k.drawImage(im,e.x,e.y,w,h)}
       else{w=w>0?w:60;h=h>0?h:40;if(ed){k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,w,h);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.text||'Bild wählen',e.x+3,e.y+8)}}b={x:e.x,y:e.y,w:w,h:h}}
     k.globalAlpha=1;boxes[i]=b});
@@ -706,11 +729,11 @@ function lDraw(){
   const c=$('lcv');if(!c||!LY)return;lBoxes=lRender(c,LY,true);const k=c.getContext('2d');
   const sb=lBoxes[lSel];if(sb){k.strokeStyle='#00bfff';k.lineWidth=1/SC*2;k.setLineDash([4/SC*2,3/SC*2]);k.strokeRect(sb.x-1,sb.y-1,sb.w+2,sb.h+2);k.setLineDash([]);
     if(lResizable(LY.el[lSel])){k.fillStyle='#00bfff';k.fillRect(sb.x+sb.w-2,sb.y+sb.h-2,5,5)}}}
-function lResizable(e){return e&&[1,3,4,7,8,9,10].includes(e.type)}
+function lResizable(e){return e&&[1,3,4,7,8,9,10,11].includes(e.type)}
 function lImg(n){if(!n)return null;if(!lImgCache[n]){const im=new Image();im.onload=()=>lDraw();im.src='/api/img?n='+encodeURIComponent(n);lImgCache[n]=im}return lImgCache[n]}
 // ---- Liste und Eigenschaften ----
 function lList(){const el=$('lelist');el.innerHTML='';LY.el.forEach((e,i)=>{const r=document.createElement('div');r.className='lrow'+(i===lSel?' sel':'');
-  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1||e.type==9||e.type==3?e.text:'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
+  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1||e.type==9||e.type==3?e.text:e.type==12?(STSRC[e.text]||['?'])[0]+' · '+(e.rows||[]).length+' Zeilen':'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
   r.onclick=ev=>{const a=ev.target.dataset.a;if(a==='up'&&i>0){[LY.el[i-1],LY.el[i]]=[LY.el[i],LY.el[i-1]];lSel=i-1}else if(a==='dn'&&i<LY.el.length-1){[LY.el[i+1],LY.el[i]]=[LY.el[i],LY.el[i+1]];lSel=i+1}
     else if(a==='cp'){const c=Object.assign({},e,{x:e.x+6,y:e.y+6});LY.el.splice(i+1,0,c);lSel=i+1}else if(a==='rm'){LY.el.splice(i,1);lSel=-1}else lSel=i;lChanged(true)};el.appendChild(r)})}
 function lField(lbl,html){return'<label class="lf"><span>'+lbl+'</span>'+html+'</label>'}
@@ -731,6 +754,7 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==8)h+=lNum('w','Länge X',-320,320)+lNum('h','Länge Y',-170,170)+lNum('size','Stärke',1,12)+lCol('c1','Farbe');
   if(e.type==10){const[nIn,nOut]=mCounts(),opts=[];for(let x=1;x<=nIn;x++)opts.push(['i'+x,'Eingang '+x+chLbl(x-1)]);for(let x=1;x<=nOut;x++)opts.push(['o'+x,'Ausgang '+x+chLbl(nIn+x-1)]);
     h+=lField('Kanal','<select data-p="text">'+opts.map(o=>'<option value="'+o[0]+'"'+(o[0]===(e.text||'i1')?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>')+lNum('w','Breite',20,320)+lNum('h','Höhe',10,170)+lCol('c1','Balken')+lCol('c2','Spitzen')}
+  if(e.type==11)h+=lNum('w','Breite',8,120)+lNum('h','Höhe',6,100)+lCol('c1','Farbe aktiv')+lCol('c2','Farbe inaktiv');
   if(e.type==9)h+=lField('Bild','<select data-p="text">'+['<option value="">– wählen –</option>'].concat(lImgs.map(m=>'<option'+(m.n===e.text?' selected':'')+'>'+esc(m.n)+'</option>')).join('')+'</select>')+lNum('w','Breite (0 = Original)',0,320)+lNum('h','Höhe (0 = Original)',0,240);
   h+=lSelF('cond','Anzeigen',conds)+'</div>';
   h+='<div class="lpg" style="margin-top:8px">'+lSelF('fx','Kontrast',[[0,'kein'],[1,'Schatten'],[2,'Schein'],[3,'Hinterlegung']])+lNum('fxs','Stärke',1,3)+lCol('fxc','Effektfarbe')+'</div>';
@@ -739,8 +763,11 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==3)h+=lFlag(1,'Beschriftung')+lMeterPick(e);
   if(e.type==4)h+=lFlag(1,'Farbverlauf (sonst Farbe)')+lFlag(2,'Nacht-Limit markieren');
   if(e.type==7)h+=lFlag(1,'gefüllt');
+  if(e.type==11)h+=lFlag(1,'Balken statt Fächer')+lFlag(2,'dBm-Wert daneben')+lFlag(4,'Farbe nach Stärke (grün / gelb / rot)');
+  if(e.type==12)h+=stProps(e);
   if(e.type==10)h+=lFlag(1,'Spitzen anzeigen')+'<div class="hint">Die DSPi misst das Spektrum nur, solange ein Spektrum-Element angezeigt wird. Alle Spektren eines Layouts sollten an Eingängen oder alle an Ausgängen liegen.</div>';
   p.innerHTML=h;
+  if(e.type==12)stBind(p,e);
   p.querySelectorAll('[data-p]').forEach(inp=>{const k=inp.dataset.p;inp.oninput=inp.onchange=()=>{let v=inp.value;
     if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}
     if(k==='text')lList();lChanged()}});  // Eigenschaften nicht neu aufbauen, sonst verliert das Textfeld den Cursor
@@ -770,11 +797,11 @@ function lSlots(c){const L=c.layout;if(!L)return;$('lnofat').style.display=L.fat
   if(!LY&&$('laycard').open)lLoad(+s.value)}
 function lImgList(){return fetch('/api/imgs').then(r=>r.json()).then(j=>{lImgs=j.imgs||[];const el=$('limgs');el.innerHTML=lImgs.length?'':'<div class="hint" style="margin:0">Noch keine Bilder.</div>';
   lImgs.forEach(m=>{const b=document.createElement('span');b.className='limg';b.innerHTML='<img src="/api/img?n='+encodeURIComponent(m.n)+'"><small>'+esc(m.n)+'<br>'+m.w+'×'+m.h+'</small><button data-a="use" title="als Element einfügen">+</button><button data-a="rm" title="löschen">✕</button>';
-    b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n,fx:0,fxs:1,fxc:0});lSel=LY.el.length-1;lChanged(true)}
+    b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n,fx:0,fxs:1,fxc:0,rows:[]});lSel=LY.el.length-1;lChanged(true)}
       else if(a==='rm'&&confirm('Bild '+m.n+' löschen?'))fetch('/api/imgdel',{method:'POST',body:new URLSearchParams({n:m.n})}).then(()=>{delete lImgCache[m.n];lImgList()})};el.appendChild(b)});if(lSel>=0)lProps()}).catch(()=>{})}
-const LNEW={10:{w:120,h:40,c1:0x05FF,c2:0xFFFF,flags:1,text:'i1'},1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
+const LNEW={11:{w:22,h:16,c1:0xFFFF,c2:0x4208,flags:0},12:{w:0,h:0,font:0,size:4,text:'wifi'},10:{w:120,h:40,c1:0x05FF,c2:0xFFFF,flags:1,text:'i1'},1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
   5:{size:4,c1:0x05FF,c2:0xD69A},6:{size:10,c1:0x05FF,c2:0x4208},7:{w:120,h:50,size:6,c1:0x18E3,flags:1},8:{w:300,h:0,size:1,c1:0x4208},9:{w:0,h:0,text:''}};
-$('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:'',fx:0,fxs:1,fxc:0},LNEW[t]));lSel=LY.el.length-1;lChanged(true)};
+$('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:'',fx:0,fxs:1,fxc:0,rows:[]},JSON.parse(JSON.stringify(LNEW[t]||{}))));lSel=LY.el.length-1;lChanged(true)};
 $('lbg').oninput=()=>{if(!LY)return;LY.bg=h565($('lbg').value);lChanged()};
 $('lname').oninput=()=>{if(LY)LY.name=$('lname').value};
 $('lslot').onchange=()=>lLoad(+$('lslot').value);
@@ -828,6 +855,44 @@ $('mqttsave').onclick=()=>{const b=new URLSearchParams({host:$('mhost').value.tr
 function poll(){fetch('/api/state').then(r=>r.json()).then(render).catch(()=>{$('hdr').textContent='Bedienteil nicht erreichbar'}).finally(()=>setTimeout(poll,document.hidden?3000:300))}
 function loadConfig(){return fetch('/api/config').then(r=>r.json()).then(renderConfig).catch(()=>{})}
 function cfgLoop(){if(!document.hidden&&Date.now()-touched>2000)loadConfig();setTimeout(cfgLoop,5000)}
+// ---- WLAN-Symbol (wie drawWifi am Geraet) ----
+let wfShown=0,wfT=0;
+function mix565(a,b,t){t=Math.max(0,Math.min(1,t));const ca=c565(a),cb=c565(b),p=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)),A=p(ca),B=p(cb);return'rgb('+A.map((v,i)=>Math.round(v+(B[i]-v)*t)).join(',')+')'}
+function wifiDraw(k,e){const now=Date.now(),dt=wfT?Math.min(.5,(now-wfT)/1000):0;wfT=now;const W=S&&S.wifi||{st:3,rssi:-60},ws=W.st,w=Math.max(8,e.w),h=Math.max(6,e.h);
+  const tg=ws<=4?ws:0;wfShown=wfShown<tg?Math.min(tg,wfShown+4*dt):Math.max(tg,wfShown-4*dt);
+  let on=e.c1;if((e.flags&4)&&ws<=4)on=ws>=3?0x07E0:ws==2?0xFFE0:0xFB20;
+  const amt=i=>ws==6?(Math.floor(now/250)%5===i?1:0):ws>4?0:Math.max(0,Math.min(1,wfShown-(i-1)));
+  if(e.flags&1){const gap=Math.max(1,Math.floor(w/12)),bw=Math.max(1,Math.floor((w-3*gap)/4));for(let i=1;i<=4;i++){const bh=Math.floor(h*i/4),x=e.x+(i-1)*(bw+gap),y=e.y+h-bh,a=amt(i);
+      k.fillStyle=c565(e.c2);k.fillRect(x,y,bw,bh);if(a>0){const fh=Math.max(1,bh*a);k.fillStyle=c565(on);k.fillRect(x,y+bh-fh,bw,fh)}}}
+  else{const cx=e.x+w/2,cy=e.y+h-1,th=Math.max(1,Math.floor(h/7)),r1=h/4;k.fillStyle=mix565(e.c2,on,amt(1));k.beginPath();k.arc(cx,cy-th/2,Math.max(1,r1*.55),0,7);k.fill();
+    for(let i=2;i<=4;i++){const ro=h*i/4,ri=Math.max(0,ro-th);k.fillStyle=mix565(e.c2,on,amt(i));k.beginPath();k.arc(cx,cy,ro,1.25*Math.PI,1.75*Math.PI);k.arc(cx,cy,ri,1.75*Math.PI,1.25*Math.PI,true);k.closePath();k.fill()}}
+  lFont(k,0,1);if(ws==7){k.fillStyle=c565(e.c1);k.textAlign='center';k.fillText('AP',e.x+w/2,e.y+h/2);k.textAlign='left'}
+  if(ws==5&&Math.floor(now/500)%2==0){k.strokeStyle='#ff1410';k.lineWidth=2;k.beginPath();k.moveTo(e.x+1,e.y+1);k.lineTo(e.x+w-2,e.y+h-2);k.moveTo(e.x+w-2,e.y+1);k.lineTo(e.x+1,e.y+h-2);k.stroke()}
+  if((e.flags&2)&&ws<=4){k.fillStyle=c565(e.c1);k.fillText(W.rssi+' dBm',e.x+w+3,e.y+h-4)}
+  return{x:e.x,y:e.y,w:w,h:h}}
+// ---- Zustandsbild: Quellen, Zustaende, Tabelle ----
+const STSRC={wifi:['WLAN-Zustand',['0 Balken','1 Balken','2 Balken','3 Balken','4 Balken','getrennt','verbindet','Hotspot']],radio:['Radio',['aus','spielt','Fehler','verbindet / puffert']],
+  mute:['Mute',['aus','an']],input:['Eingang',['USB','S/PDIF','I2S','ADAT','S/PDIF 2','S/PDIF 3','S/PDIF 4']],preset:['Preset',[null,'P1','P2','P3','P4','P5','P6','P7','P8','P9','P10']],clip:['Clip',['nein','ja']],
+  rssi:['WLAN-Signal','dBm'],vol:['Lautstärke','dB'],lvl:['Pegel L/R','dB'],cpu:['CPU-Last DSPi','%'],temp:['Temperatur DSPi','°C'],rbuf:['Radio-Puffer','%'],lim:['Limiter-Absenkung','dB']};
+function stRowFor(e,ed){const rows=e.rows||[];if(!rows.length)return null;const v=S&&S.sv?S.sv[e.text]:undefined;
+  if(v===undefined)return ed?rows[0]:null;let best=null;rows.forEach(r=>{if(v>=r.th&&(!best||r.th>best.th))best=r});return best}
+function stProps(e){const src=STSRC[e.text]||STSRC.wifi,disc=Array.isArray(src[1]);
+  let h=lField('Quelle','<select data-st="src">'+Object.keys(STSRC).map(k=>'<option value="'+k+'"'+(k===e.text?' selected':'')+'>'+STSRC[k][0]+(Array.isArray(STSRC[k][1])?'':' ('+STSRC[k][1]+')')+'</option>').join('')+'</select>');
+  h+='<div class="lpg">'+(disc?'':lNum('font','Hysterese',0,15))+lNum('size','Bilder/s (Bildstreifen)',1,30)+'</div>';
+  h+='<div class="lmc"><b>'+(disc?'Zustand → Bild':'ab Wert → Bild')+'</b> <small class="src">'+(S&&S.sv&&S.sv[e.text]!==undefined?'aktuell: '+(disc?(src[1][Math.round(S.sv[e.text])]||S.sv[e.text]):S.sv[e.text]+' '+src[1]):'')+'</small>';
+  const imgOpt=sel=>'<option value="">– kein Bild –</option>'+lImgs.map(m=>'<option'+(m.n===sel?' selected':'')+'>'+esc(m.n)+'</option>').join('');
+  (e.rows||[]).forEach((r,i)=>{h+='<div class="strow">'+(disc?'<select data-sr="'+i+'" data-f="th">'+src[1].map((n,v)=>n===null?'':'<option value="'+v+'"'+(v===r.th?' selected':'')+'>'+n+'</option>').join('')+'</select>'
+      :'<input type="number" data-sr="'+i+'" data-f="th" value="'+r.th+'" title="ab diesem Wert">')+'<select data-sr="'+i+'" data-f="file">'+imgOpt(r.file)+'</select><input type="number" min="1" max="32" data-sr="'+i+'" data-f="frames" value="'+(r.frames||1)+'" title="Einzelbilder im Bildstreifen"><button data-srdel="'+i+'">✕</button></div>'});
+  h+='<div class="btns" style="margin-top:6px"><button id="sradd">+ Zeile</button>'+(disc?'<button id="sraddall">alle Zustände anlegen</button>':'')+'</div>';
+  return h+'<div class="hint">Bilder vorher unter „Bilder“ hochladen. Bildstreifen: mehrere gleich breite Einzelbilder nebeneinander in einem PNG, die Zahl rechts sagt wie viele. '+(disc?'':'Es gilt die Zeile mit der größten Schwelle ≤ Wert; die Hysterese verhindert Flackern an einer Grenze.')+' Höchstens 20 Zeilen je Layout.</div></div>'}
+function stBind(p,e){const src=()=>STSRC[e.text]||STSRC.wifi,used=()=>LY.el.reduce((n,x)=>n+((x.rows||[]).length),0);
+  const s=p.querySelector('[data-st="src"]');if(s)s.onchange=()=>{e.text=s.value;e.rows=[];lList();lChanged(true)};
+  p.querySelectorAll('[data-sr]').forEach(x=>x.oninput=x.onchange=()=>{const r=e.rows[+x.dataset.sr],f=x.dataset.f;r[f]=f==='file'?x.value:(+x.value||0);if(f==='frames')r.frames=Math.max(1,Math.min(32,r.frames));lChanged()});
+  p.querySelectorAll('[data-srdel]').forEach(b=>b.onclick=()=>{e.rows.splice(+b.dataset.srdel,1);lChanged(true)});
+  const a=p.querySelector('#sradd');if(a)a.onclick=()=>{if(used()>=20){lMsg('Höchstens 20 Zeilen je Layout.');return}const d=Array.isArray(src()[1]);const last=e.rows.length?e.rows[e.rows.length-1].th:(e.text==='preset'?1:0);
+    e.rows.push({th:d?Math.min(last+(e.rows.length?1:0),src()[1].length-1):last+(e.rows.length?10:0),frames:1,file:''});lChanged(true)};
+  const aa=p.querySelector('#sraddall');if(aa)aa.onclick=()=>{const st=src()[1];st.forEach((n,v)=>{if(n===null||e.rows.some(r=>r.th===v)||used()>=20)return;e.rows.push({th:v,frames:1,file:''})});e.rows.sort((x,y)=>x.th-y.th);lChanged(true)}}
+
 // ---- Spektrum (Daten aus /api/state: [Abgriff, Kanal, Baender, avgHex, pkHex]) ----
 function rtaSpec(t){const m=/^([io])(\d+)/i.exec((t||'').trim());return m?{tap:m[1].toLowerCase()==='o'?1:0,ch:+m[2]-1}:{tap:0,ch:0}}
 function rtaGet(tap,ch){const r=S&&S.rta&&S.rta.find(x=>x[0]===tap&&x[1]===ch);if(!r)return null;if(!r._d){const h=s=>{const o=[];for(let i=0;i<s.length;i+=2)o.push((parseInt(s.substr(i,2),16)-243)/2);return o};r._d={valid:r[2],avg:h(r[3]),pk:h(r[4])}}return r._d}
@@ -970,6 +1035,38 @@ function hDraw(i,mx){const cv=document.querySelector('#hcharts canvas[data-h="'+
 qa('#hrange button').forEach(b=>b.onclick=()=>{hRange=b.dataset.r;qa('#hrange button').forEach(x=>x.classList.toggle('on',x===b));HD=null;hLoad()});
 $('histcard').addEventListener('toggle',()=>{if($('histcard').open)hLoad()});
 setInterval(hLoad,60000);addEventListener('resize',()=>{if(HD)hDrawAll()});
+
+// ---- Routing-Matrix (/api/matrix) ----
+let MX=null,mxGen=-1,mxPop=null;
+function mxLoad(){if(!$('mxcard').open||mxPop)return;fetch('/api/matrix',{cache:'no-store'}).then(r=>r.json()).then(j=>{MX=j;mxGen=j.gen;mxRender()}).catch(()=>{})}
+function mxInName(i){const n=C&&C.chNames&&C.chNames[i];return(MX&&MX.nIn>2?'USB '+(i+1):(i==0?'L':'R'))+(n?' – '+n:'')}
+function mxOutName(o){const n=C&&C.chNames&&C.chNames[(S&&S.nIn||2)+o];return'A'+(o+1)+(n?'<small>'+esc(n)+'</small>':'')}
+function mxCell(x){if(!x)return'<td class="na">–</td>';const[en,ph,g]=x;return'<td class="'+(en?'on':'')+(en&&g>0?' hot':'')+'">'+(en?(g>0?'+':'')+(+g).toFixed(1).replace('.0','')+(ph?' Ø':''):'·')+'</td>'}
+function mxRender(){const box=$('mxgrid');if(!MX||!MX.online){box.innerHTML='<div class="hint">DSPi nicht verbunden.</div>';return}const hide=$('mxhide').checked,outs=[];
+  for(let o=0;o<MX.nOut;o++)if(!hide||(MX.outEn>>o)&1)outs.push(o);
+  let h='<table class="mx"><tr><th></th>'+outs.map(o=>'<th'+(((MX.outEn>>o)&1)?'':' style="opacity:.5"')+'>'+mxOutName(o)+'</th>').join('')+'</tr>';
+  for(let i=0;i<MX.nIn;i++)h+='<tr><th class="r">'+esc(mxInName(i))+'</th>'+outs.map(o=>mxCell(MX.x[i][o]).replace('<td','<td data-i="'+i+'" data-o="'+o+'"')).join('')+'</tr>';
+  box.innerHTML=h+'</table>';
+  qa('#mxgrid td[data-i]').forEach(td=>{const i=+td.dataset.i,o=+td.dataset.o;let lp=0,long=false;
+    td.onpointerdown=ev=>{long=false;lp=setTimeout(()=>{long=true;mxEdit(i,o,td)},500)};td.onpointerup=td.onpointerleave=()=>clearTimeout(lp);
+    td.onclick=()=>{if(long||!MX.x[i][o])return;const x=MX.x[i][o];x[0]=x[0]?0:1;mxSend(i,o);mxRender()};
+    td.oncontextmenu=ev=>{ev.preventDefault();clearTimeout(lp);mxEdit(i,o,td)}})}
+function mxSend(i,o){const x=MX.x[i][o];return fetch('/api/matrix',{method:'POST',body:new URLSearchParams({in:i,out:o,en:x[0],ph:x[1],g:x[2]})}).then(r=>{if(!r.ok)r.text().then(t=>alert('Matrix: '+t))})}
+function mxEdit(i,o,td){if(!MX.x[i][o])return;mxClose();const x=MX.x[i][o],r=td.getBoundingClientRect(),d=document.createElement('div');d.className='mxpop';
+  d.innerHTML='<b>'+esc(mxInName(i))+' → Ausgang '+(o+1)+'</b><div class="row" style="border:0"><label>verbunden</label><button class="sw" id="mxen"></button></div>'+
+    '<div class="rng"><div class="hd"><span>Pegel</span><span class="v" id="mxgv"></span></div><input type="range" id="mxg" min="-60" max="12" step="0.5"></div>'+
+    '<div class="row"><label>Phase drehen</label><button class="sw" id="mxph"></button></div><div class="btns"><button class="grow" id="mx0">0 dB</button><button class="grow" id="mx6">−6 dB</button><button class="pri grow" id="mxok">Fertig</button></div>';
+  document.body.appendChild(d);d.style.left=Math.max(8,Math.min(innerWidth-272,r.left))+'px';d.style.top=Math.max(8,Math.min(innerHeight-d.offsetHeight-8,r.bottom+6))+'px';mxPop=d;
+  const upd=()=>{setSw($('mxen'),x[0]);setSw($('mxph'),x[1]);$('mxg').value=x[2];$('mxgv').textContent=fmt(x[2],'dB')},snd=()=>{clearTimeout(mxEdit.t);mxEdit.t=setTimeout(()=>mxSend(i,o),120);mxRenderKeep()};upd();
+  $('mxen').onclick=()=>{x[0]=x[0]?0:1;upd();snd()};$('mxph').onclick=()=>{x[1]=x[1]?0:1;upd();snd()};
+  $('mxg').oninput=()=>{x[2]=+$('mxg').value;if(!x[0])x[0]=1;upd();snd()};$('mx0').onclick=()=>{x[2]=0;x[0]=1;upd();snd()};$('mx6').onclick=()=>{x[2]=-6;x[0]=1;upd();snd()};$('mxok').onclick=mxClose}
+function mxRenderKeep(){const p=mxPop;mxPop=null;mxRender();mxPop=p}
+function mxClose(){if(mxPop){mxPop.remove();mxPop=null}}
+document.addEventListener('pointerdown',ev=>{if(mxPop&&!mxPop.contains(ev.target)&&!ev.target.closest('#mxgrid'))mxClose()});
+$('mxhide').onchange=mxRender;
+$('mxrevert').onclick=()=>{if(!confirm('Gespeichertes Preset neu laden? Alle ungespeicherten Änderungen (Matrix, EQ, Effekte …) gehen verloren.'))return;
+  fetch('/api/matrix',{method:'POST',body:new URLSearchParams({action:'revert'})}).then(()=>{mxGen=-1;mxLoad();loadConfig()})};
+$('mxcard').addEventListener('toggle',()=>{if($('mxcard').open)mxLoad();else mxClose()});
 
 // ---- Hintergrundbild (wie Statusdisplay app.js) ----
 let BG=null,bgSalt='',bgCur='';
