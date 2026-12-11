@@ -307,7 +307,9 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
     <div class="lright"><div id="lprops"><div class="hint">Kein Element gewählt.</div></div></div>
   </div>
   <div class="btns" style="flex-wrap:wrap"><button class="pri grow" id="lsave">Speichern &amp; aktivieren</button><button id="lact">Aktivieren</button><button id="ldel">Löschen</button></div>
-  <div class="btns" style="flex-wrap:wrap"><button id="lstd">Standard laden</button><button id="lexp">Export</button><button id="limp">Import</button><input type="file" id="limpf" accept=".txt,text/plain" style="display:none"></div>
+  <div class="btns" style="flex-wrap:wrap"><button id="lexp" title="Dieses Layout mit allen benutzten Bildern als Datei speichern">Exportieren</button><button id="lbak" title="Alle 4 Speicherplätze mit Bildern in einer Datei sichern">Alle sichern</button>
+    <button id="limp" title="Layout- oder Sicherungsdatei laden">Importieren …</button><input type="file" id="limpf" accept=".dspi-layout,.json,.txt,application/json,text/plain" style="display:none"></div>
+  <div class="btns" style="flex-wrap:wrap"><button id="lstd">Standard laden</button></div>
   <div class="msg" id="lmsg"></div>
   <h2 style="margin-top:16px">Bilder</h2>
   <div class="btns" style="flex-wrap:wrap;align-items:center"><input type="file" id="lfile" accept="image/*" style="flex:1;min-width:180px"><label class="src"><input type="checkbox" id="lfit" checked> auf Displaygröße verkleinern</label><button id="lup">Hochladen</button></div>
@@ -792,7 +794,7 @@ function lLive(){const go=()=>{lLiveT=Date.now();fetch('/api/layout/preview',{me
   clearTimeout(lLiveH);if(Date.now()-lLiveT>200)go();else lLiveH=setTimeout(go,210)}
 function lEndLive(){try{navigator.sendBeacon('/api/layout/preview',new URLSearchParams({end:'1'}))}catch(e){}}
 function lMsg(t,err){$('lmsg').style.color=err?'var(--red)':'';$('lmsg').textContent=t}
-function lLoad(slot){lSlot=slot;fetch('/api/layout?slot='+slot).then(r=>r.text()).then(t=>{LY=lParse(t);lSel=-1;$('lname').value=LY.name;$('lbg').value=c565(LY.bg);lChanged(true);lMsg(slot?'':'Standardlayout geladen – zum Speichern einen Speicherplatz 1–4 wählen.')}).catch(()=>lMsg('Laden fehlgeschlagen',1))}
+function lLoad(slot){lSlot=slot;return fetch('/api/layout?slot='+slot).then(r=>r.text()).then(t=>{LY=lParse(t);lSel=-1;$('lname').value=LY.name;$('lbg').value=c565(LY.bg);lChanged(true);lMsg(slot?'':'Standardlayout geladen – zum Speichern einen Speicherplatz 1–4 wählen.')}).catch(()=>lMsg('Laden fehlgeschlagen',1))}
 function lSlots(c){const L=c.layout;if(!L)return;$('lnofat').style.display=L.fat?'none':'block';const s=$('lslot'),k=JSON.stringify(L.slots)+L.active;if(s.dataset.k===k)return;s.dataset.k=k;
   const cur=s.value;s.innerHTML=L.slots.map(x=>'<option value="'+x.n+'">'+(x.n?x.n+': ':'')+esc(x.name)+(x.n===L.active?'  (aktiv)':'')+'</option>').join('');s.value=cur!==''?cur:String(L.active);
   if(!LY&&$('laycard').open)lLoad(+s.value)}
@@ -812,10 +814,44 @@ $('lsave').onclick=()=>{if(!LY)return;let slot=lSlot;if(!slot){const fr=C&&C.lay
 $('lact').onclick=()=>cmd('layout='+lSlot).then(()=>{lMsg('Aktiviert.');$('lslot').dataset.k='';liveKey='';loadConfig()});
 $('ldel').onclick=()=>{if(!lSlot){lMsg('Das Standardlayout kann nicht gelöscht werden.',1);return}if(!confirm('Layout '+lSlot+' löschen?'))return;
   fetch('/api/layout/delete',{method:'POST',body:new URLSearchParams({slot:lSlot})}).then(()=>{$('lslot').dataset.k='';loadConfig().then(()=>lLoad(lSlot))})};
-$('lstd').onclick=()=>{fetch('/api/layout?slot=0').then(r=>r.text()).then(t=>{const nm=LY?LY.name:'Layout';LY=lParse(t);LY.name=nm;lSel=-1;lChanged(true);lMsg('Standardelemente übernommen (noch nicht gespeichert).')})};
-$('lexp').onclick=()=>{if(!LY)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lSer(LY)],{type:'text/plain'}));a.download=(LY.name||'layout').replace(/[^\w-]+/g,'_')+'.txt';a.click()};
+// ---- Export / Import: eine Datei mit Layout-Text(en) und allen benutzten Bildern (als data:-URL) ----
+function lUsedImgs(L){const n=new Set();L.el.forEach(e=>{if(e.type==9&&e.text)n.add(e.text);(e.rows||[]).forEach(r=>{if(r.file)n.add(r.file)})});return[...n]}
+function blobUrl(b){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(b)})}
+function imgData(n){return fetch('/api/img?n='+encodeURIComponent(n)).then(r=>r.ok?r.blob():null).then(b=>b?blobUrl(b):null)}
+function lDownload(obj,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(obj)],{type:'application/json'}));a.download=name.replace(/[^\wäöüÄÖÜß -]+/g,'_')+'.dspi-layout';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+async function lPack(list){const imgs={},miss=[];for(const L of list.map(x=>lParse(x.text)))for(const n of lUsedImgs(L))if(!(n in imgs)){const d=await imgData(n);if(d)imgs[n]=d;else miss.push(n)}
+  return{obj:{format:'dspi-layout',v:1,fw:C&&C.status&&C.status.bt||'',date:new Date().toISOString(),layouts:list,images:imgs},miss}}
+$('lexp').onclick=async()=>{if(!LY)return;lMsg('Exportiere …');LY.name=$('lname').value||LY.name;
+  const p=await lPack([{name:LY.name,slot:null,text:lSer(LY)}]);lDownload(p.obj,LY.name||'Layout');lMsg('Exportiert'+(p.miss.length?' – fehlende Bilder: '+p.miss.join(', '):'')+'.',p.miss.length>0)};
+$('lbak').onclick=async()=>{const sl=(C&&C.layout&&C.layout.slots||[]).filter(x=>x.used&&x.n>=1);   // Platz 0 = festes Standardlayoutif(!sl.length){lMsg('Keine gespeicherten Layouts.',1);return}lMsg('Sichere '+sl.length+' Layouts …');
+  const list=[];for(const x of sl){const t=await fetch('/api/layout?slot='+x.n).then(r=>r.text());list.push({name:x.name||('Layout '+x.n),slot:x.n,text:t})}
+  const p=await lPack(list);lDownload(p.obj,'DSPi-Layouts '+new Date().toISOString().slice(0,10));lMsg(list.length+' Layouts gesichert'+(p.miss.length?' – fehlende Bilder: '+p.miss.join(', '):'')+'.',p.miss.length>0)};
 $('limp').onclick=()=>$('limpf').click();
-$('limpf').onchange=()=>{const f=$('limpf').files[0];if(!f)return;f.text().then(t=>{LY=lParse(t);lSel=-1;$('lname').value=LY.name;$('lbg').value=c565(LY.bg);lChanged(true);lMsg('Importiert (noch nicht gespeichert).')});$('limpf').value=''};
+async function lUploadImg(n,url){const b=await fetch(url).then(r=>r.blob()),fd=new FormData();fd.append('file',b,n);const r=await fetch('/api/img',{method:'POST',body:fd});delete lImgCache[n];if(!r.ok)throw new Error(n+': '+await r.text())}
+function lRename(text,from,to){return text.split('\n').map(l=>{const f=l.split('|');if(l.startsWith('E|9|')&&f[13]===from){f[13]=to;return f.join('|')}if(l.startsWith('R|')&&f.slice(3).join('|')===from)return f.slice(0,3).join('|')+'|'+to;return l}).join('\n')}
+$('limpf').onchange=async()=>{const file=$('limpf').files[0];$('limpf').value='';if(!file)return;let d;
+  const raw=await file.text();
+  try{d=JSON.parse(raw)}catch(e){   // alter Export (nur Layout-Text, ohne Bilder)
+    if(/^(N|G|E)\|/m.test(raw))d={format:'dspi-layout',layouts:[{name:null,slot:null,text:raw}],images:{}};else{lMsg('Keine gültige Layout-Datei.',1);return}}
+  if(d.format!=='dspi-layout'||!Array.isArray(d.layouts)||!d.layouts.length){lMsg('Keine DSPi-Layout-Datei.',1);return}
+  const backup=d.layouts.length>1||d.layouts[0].slot;
+  if(backup&&!confirm('Sicherung mit '+d.layouts.length+' Layouts'+(d.date?' vom '+d.date.slice(0,10):'')+' einspielen? Die Speicherplätze '+d.layouts.map(x=>x.slot).filter(Boolean).join(', ')+' werden überschrieben.'))return;
+  try{await lImgList();const have=new Set(lImgs.map(m=>m.n));let up=0,ren=0;
+    for(const[n,url]of Object.entries(d.images||{})){let name=n;
+      if(have.has(n)){const cur=await imgData(n);if(cur===url)continue;
+        if(!confirm('Ein Bild „'+n+'“ gibt es schon mit anderem Inhalt.\nOK = überschreiben, Abbrechen = importiertes Bild umbenennen.')){let k=2,same=false;const base=n.replace(/\.png$/i,'').slice(0,24);
+          for(;;){name=base+'_'+k+++'.png';if(!have.has(name))break;if(await imgData(name)===url){same=true;break}}   // gleiche Kopie schon da -> weiterverwenden
+          d.layouts.forEach(L=>L.text=lRename(L.text,n,name));ren++;if(same)continue}}
+      lMsg('Lade Bild '+name+' …');await lUploadImg(name,url);have.add(name);up++}
+    const unknown=d.layouts.reduce((c,L)=>c+L.text.split('\n').filter(l=>l.startsWith('E|')&&!(+l.split('|')[1] in LT)).length,0);
+    const note=(up?up+(up==1?' Bild':' Bilder')+' hochgeladen. ':'')+(ren?ren+(ren==1?' Bild':' Bilder')+' umbenannt (Name war schon mit anderem Inhalt belegt). ':'')+(unknown?unknown+' Elemente kennt diese Firmware nicht (neuere Version?) – sie fallen beim Speichern weg. ':'');
+    if(backup){for(const L of d.layouts){const slot=+L.slot;if(!(slot>=1&&slot<=4))continue;const P=lParse(L.text);P.name=L.name||('Layout '+slot);const t=lSer(P);
+        const r=await fetch('/api/layout/save',{method:'POST',body:new URLSearchParams({slot:slot,l:t})});if(!r.ok)throw new Error('Platz '+slot+': '+await r.text())}
+      $('lslot').dataset.k='';liveKey='';await loadConfig();await lLoad(lSlot||1);lImgList();lMsg('Sicherung eingespielt. '+note,unknown>0)}
+    else{LY=lParse(d.layouts[0].text);if(d.layouts[0].name)LY.name=d.layouts[0].name;lSlot=0;lSel=-1;$('lname').value=LY.name;$('lbg').value=c565(LY.bg);lChanged(true);lImgList();
+      lMsg('„'+LY.name+'“ importiert – noch nicht gespeichert. Mit „Speichern & aktivieren“ in einen Speicherplatz übernehmen. '+note,unknown>0)}}
+  catch(e){lMsg('Import abgebrochen: '+e.message,1)}};
+$('lstd').onclick=()=>{fetch('/api/layout?slot=0').then(r=>r.text()).then(t=>{const nm=LY?LY.name:'Layout';LY=lParse(t);LY.name=nm;lSel=-1;lChanged(true);lMsg('Standardelemente übernommen (noch nicht gespeichert).')})};
 $('lup').onclick=()=>{const f=$('lfile').files[0];if(!f){lMsg('Bitte zuerst ein Bild auswählen.',1);return}
   createImageBitmap(f).then(bm=>{let w=bm.width,h=bm.height;if($('lfit').checked){const s=Math.min(1,320/w,170/h);w=Math.round(w*s);h=Math.round(h*s)}else{w=Math.min(w,320);h=Math.min(h,240)}
     const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(bm,0,0,w,h);

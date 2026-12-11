@@ -88,12 +88,13 @@ Für Entwickler: Der Workflow `.github/workflows/firmware.yml` baut bei jedem Pu
   - Kontrast-Effekt je Element: Schatten, Schein oder Hinterlegung (Farbe, Stärke 1–3) – für Texte und Grafiken vor Hintergrundbildern
   - Pegelanzeige mit Kanalauswahl und eigener Beschriftung (z. B. `i1:L i2:R o1:HT o2:TT o3:SW`), mehrere Pegelanzeigen pro Layout möglich
   - feste Elemente am Anfang des Layouts (Bilder, Rechtecke, Linien, feste Texte) liegen in einer eigenen Hintergrundebene, dadurch bleiben die Pegel auch mit Vollbild-Hintergrund flüssig
+- **Layouts exportieren/importieren** (Homescreen-Designer): ein Layout oder alle Speicherplätze als `.dspi-layout`-Datei samt aller benutzten Bilder; beim Import werden Bilder hochgeladen, Namenskonflikte wahlweise überschrieben oder umbenannt (Verweise werden angepasst), alte `.txt`-Exporte werden weiter gelesen
 - **Live-Abbild des Displays** auf der Bedienungsseite: Mausrad oder waagerecht wischen = Lautstärke, Klick = Mute
 - **Effekte** der DSPi (Webinterface, Schalter auch im Display-Menü): Psycho-Bass, Subharmonic-Synth, Röhren-Vorstufe, Stereo-Breite/Übersprechkompensation, Upmixer (RP2350), Crossfeed-Voreinstellung, LG Sound Sync
 - **Limiter** je Ausgang (Schwelle, Release) mit Anzeige der Absenkung im Webinterface und als oranger Balken in der Pegelanzeige
 - **Spektrumanalyse**: neues Designer-Element „Spektrum“ (Terzbänder eines Eingangs oder Ausgangs) und Spektrum hinter der EQ-Kurve
 - **Clip-Anzeige je Kanal** (roter Rahmen am Pegelbalken, im Verlauf mit Kanalnamen), **Preamp je Eingang**, **Namen** von Gerät, Eingängen und Kanälen aus der DSPi
-- **Routing-Matrix** im Webinterface (Reiter Equalizer): Eingänge × Ausgänge mit Namen, Klick = an/aus, Rechtsklick/lange drücken = Pegel und Phase, Pegel über 0 dB rot; „Gespeichertes Preset laden“ macht alles rückgängig
+- **Routing-Matrix** im Webinterface (Reiter Equalizer): Eingangskanäle × Ausgänge mit Namen, Anzeige und Umschalter der aktiven Quelle (USB/S/PDIF/I2S speisen dieselben Eingangskanäle), Klick = an/aus, Rechtsklick/lange drücken = Pegel und Phase, Pegel über 0 dB rot; „Gespeichertes Preset laden“ macht alles rückgängig
 - Designer-Elemente **WLAN-Symbol** (Fächer oder Balken, weich animiert, Lauflicht beim Verbinden, „AP“ im Hotspot, rotes ✕ ohne Verbindung, optional dBm und Farbe nach Stärke) und **Zustandsbild**: eigene PNGs je Zustand (WLAN, Radio, Mute, Eingang, Preset, Clip) oder per Schwellwerttabelle für Zahlenwerte (WLAN-Signal, Lautstärke, Pegel, CPU, Temperatur, Puffer, Limiter) mit Hysterese; Bildstreifen werden als Animation abgespielt
 - **IR-Fernbedienung** über die DSPi: Empfänger (TSOP4838/VS1838B) an einem freien GPIO des RP2350-Zero, Tasten im Webinterface anlernen (Einstellungen → Fernbedienung); funktioniert auch ohne Bedienteil
 - **Verlauf** (Einstellungen): Speicher, WLAN, Radio-Puffer, DSPi-CPU/Temperatur/USB-Puffer und Clips über 24 h bzw. 7 Tage, dazu der Grund des letzten Neustarts
