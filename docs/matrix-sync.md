@@ -16,6 +16,10 @@ Diese Beschreibung gilt gleichlautend für:
 eine Kopie unter `docs/matrix-sync.md` ab. Änderungen am Protokoll werden zuerst
 hier gemacht und dann übernommen.
 
+Zum Testen ohne zweites Gerät: `tools/matrix_sync.py` in diesem Repo (nur Python 3) zeigt alle
+Pakete im Netz an (`listen`), startet und stoppt den Regen (`start`, `stop`) und prüft eine
+Umsetzung der Rechenvorschrift gegen die Prüfwerte (`check`).
+
 ## Grundidee
 
 Übers Netz gehen nur wenige Nachrichten: Start, Stopp, optional der Musiktakt.
@@ -104,6 +108,9 @@ können damit die Teilnehmer anzeigen.
   Paket ignoriert. Dazwischen steigt das Gerät mitten im Durchlauf ein.
 - Hat ein Gerät keine gültige Uhrzeit (Jahr < 2024), setzt es
   `t0 = Empfangszeit + 500` nach eigener Uhr. Es läuft dann nur annähernd synchron.
+- Ein Absender ohne gültige Uhrzeit sendet `"t0":0`. Empfänger behandeln `t0 = 0`
+  und jedes `t0`, das mehr als 24 h von der eigenen Uhr abweicht, wie oben:
+  Start 500 ms nach Empfang.
 - Jedes Gerät zeichnet mit seiner eigenen Bildrate. Positionen hängen nur von `t` ab.
 
 ## Rechenvorschrift für den Regen
@@ -170,6 +177,9 @@ In jedem Fenster entsteht höchstens ein Tropfen:
 - Bei `dur > 0` entstehen ab `t ≥ dur·1000` keine neuen Tropfen mehr
   (`s ≥ dur·1000` wird übersprungen). Die laufenden fallen aus dem Bild,
   danach ist der Durchlauf beendet.
+- Prüfdaten für eine Umsetzung: `seed 2864434397, spd 100, dens 60, dur 60, H 28, t 5000`
+  ergibt in Spalte 0 diese sichtbaren Tropfen `(y, L)` in der Reihenfolge der Fenster `n`:
+  `(30,15) (17,10) (14,13) (27,13) (18,12) (14,4) (6,13) (3,12)`.
 - Welche Zeichen in den Zellen stehen und wie oft sie wechseln, entscheidet jedes
   Gerät selbst – das muss nicht synchron sein.
 

@@ -252,6 +252,14 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   </details>
 </div>
 
+<details class="card" id="raincard"><summary><h2>Matrix-Regen</h2></summary>
+  <div class="np"><div class="rs" id="rnstate">–</div></div>
+  <div class="btns"><button class="pri grow" id="rnall">Für alle starten</button><button id="rnloc">Nur hier</button><button id="rnstop">Stopp</button></div>
+  <div class="msg" id="rnmsg"></div>
+  <div class="kv" id="rnpeers"></div>
+  <div class="hint">„Für alle“ startet den Regen gleichzeitig auf allen Geräten im Netz, die das gemeinsame Protokoll kennen (Bedienteil, Wandpanel, Statusdisplays). Eine Taste am Bedienteil beendet ihn. Tempo, Farbe, Text und Bildschirmschoner unter Einstellungen. Per MQTT: <i>set/matrix</i> = true / false.</div>
+</details>
+
 <details class="card needdspi" id="fxcard"><summary><h2>Effekte</h2></summary>
   <div id="fxbody"><div class="hint">Lade …</div></div>
   <div class="hint">Die wichtigsten Regler; alles Weitere (Ausgänge, Profile, Routing) in der DSPi Console. Effekte werden mit dem Preset gespeichert.</div>
@@ -300,7 +308,7 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
     <div class="lleft">
       <div class="lcvwrap"><canvas id="lcv" tabindex="0"></canvas></div>
       <div class="hint" style="margin-top:6px">Element anklicken und ziehen, Ecke unten rechts = Größe. Pfeiltasten verschieben um 1 px (mit Shift 5 px).</div>
-      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option><option value="10">Spektrum</option><option value="11">WLAN-Symbol</option><option value="12">Zustandsbild</option></select>
+      <div class="btns" style="flex-wrap:wrap"><select id="laddtype"><option value="1">Text</option><option value="7">Rechteck</option><option value="8">Linie</option><option value="9">Bild</option><option value="2">Lautstärke</option><option value="3">Pegelanzeige</option><option value="4">Lautstärkebalken</option><option value="5">Preset-Punkte</option><option value="6">Radio-Symbol</option><option value="10">Spektrum</option><option value="11">WLAN-Symbol</option><option value="12">Zustandsbild</option><option value="13">Matrix-Regen</option></select>
         <button id="ladd">+ Element</button><label class="src" style="display:flex;align-items:center;gap:6px">Hintergrund <input type="color" id="lbg"></label></div>
       <div id="lelist"></div>
     </div>
@@ -363,6 +371,32 @@ textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,SFMono-Regular,
   <div class="btns" style="flex-wrap:wrap;align-items:center"><button id="uiNext">Anderes Bild</button><label class="ck" style="margin:0"><input type="checkbox" id="uiPin"> dieses Bild dauerhaft verwenden</label></div>
   <div class="hint">Das Bild lädt dein Browser direkt von picsum.photos – dafür braucht er Internet, das Bedienteil selbst lädt nichts. Ohne Internet bleibt der normale Hintergrund. „Stündlich“/„täglich“ zeigt auf allen Geräten dasselbe Bild. Gilt für alle Browser.</div>
 </details>
+
+<details class="card" id="rncfgcard"><summary><h2>Matrix-Regen</h2></summary>
+  <div class="grid2">
+    <div class="field"><span>Dauer (s, 0 = endlos)</span><input type="number" id="rndur" min="0" max="36000"></div>
+    <div class="field"><span>Farbe</span><input type="color" id="rncol"></div>
+  </div>
+  <div class="rng"><div class="hd"><span>Tempo</span><span class="v" id="rnspdv"></span></div><input type="range" id="rnspd" min="25" max="400" step="5"></div>
+  <div class="rng"><div class="hd"><span>Dichte</span><span class="v" id="rndensv"></span></div><input type="range" id="rndens" min="5" max="100" step="5"></div>
+  <div class="field"><span>Text im Regen (optional, höchstens 32 Zeichen, ohne Umlaute)</span><input type="text" id="rntxt" maxlength="32" placeholder="z. B. WAKE UP"></div>
+  <div class="row"><label>Zeichengröße am Bedienteil</label><select id="rnscale"><option value="1">klein</option><option value="2">mittel</option><option value="3">groß</option></select></div>
+  <div class="row"><label>Musikgesteuert<br><span class="src">Helligkeit folgt dem Pegel, der Takt geht an die anderen Geräte</span></label><input type="checkbox" id="rnbeat"></div>
+  <h2 style="margin-top:16px">Bildschirmschoner</h2>
+  <div class="row"><label>Matrix-Regen als Bildschirmschoner</label><select id="rnsaver"><option value="0">aus</option><option value="1">nur hier</option><option value="2">für alle Geräte</option></select></div>
+  <div class="row"><label>nach</label><select id="rnsavm"></select></div>
+  <div class="hint" id="rnsavhint" style="margin-top:4px"></div>
+  <h2 style="margin-top:16px">Synchronisieren</h2>
+  <div class="row"><label>Mit anderen Geräten (UDP)</label><input type="checkbox" id="rnsync"></div>
+  <div class="row"><label>Broadcast statt Multicast<br><span class="src">falls Router oder Repeater Multicast filtern</span></label><input type="checkbox" id="rnbc"></div>
+  <div class="grid2">
+    <div class="field"><span>Netzname (optional)</span><input type="text" id="rnnet" maxlength="16" autocomplete="off"></div>
+    <div class="field"><span>Gruppe (optional)</span><input type="text" id="rngrp" maxlength="16" autocomplete="off"></div>
+  </div>
+  <div class="btns"><button class="pri grow" id="rnsave">Speichern</button></div>
+  <div class="msg" id="rncfgmsg"></div>
+  <div class="hint">Multicast 239.255.77.1, Port 7701 (Protokoll: docs/matrix-sync.md im Repo). Mit Netzname reagieren nur Geräte mit demselben Netznamen aufeinander, z. B. um Testgeräte zu trennen. Gruppe: dieses Gerät reagiert zusätzlich auf Starts, die nur an diese Gruppe gehen.</div>
+</details>
 </div>
 <div class="stack">
 <details class="card" id="fwcard"><summary><h2>Firmware</h2></summary>
@@ -414,7 +448,7 @@ function setRange(k,v){const el=document.querySelector('input[data-k="'+k+'"]');
 function setSel(k,v){const el=document.querySelector('select[data-k="'+k+'"]');if(el&&document.activeElement!==el)el.value=String(v)}
 
 function render(s){
-  S=s;$('app').classList.toggle('off',!s.online);
+  S=s;rnSync(s);$('app').classList.toggle('off',!s.online);
   $('apcard').style.display=s.ap?'block':'none';
   if(Date.now()-drag<1200&&dragVol!==null)s.vol=dragVol;   // eigene Aenderung nicht vom alten Stand ueberschreiben lassen
   $('mute').classList.toggle('on',s.mute);
@@ -609,7 +643,7 @@ window.addEventListener('resize',()=>{if(EQ)drawEq()});
   const up=()=>{eqDrag=null};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up)})();
 
 // ---- Homescreen-Designer ----
-const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild',10:'Spektrum',11:'WLAN-Symbol',12:'Zustandsbild'};
+const LT={1:'Text',2:'Lautstärke',3:'Pegelanzeige',4:'Lautstärkebalken',5:'Preset-Punkte',6:'Radio-Symbol',7:'Rechteck',8:'Linie',9:'Bild',10:'Spektrum',11:'WLAN-Symbol',12:'Zustandsbild',13:'Matrix-Regen'};
 // Schriften wie am Gerät: [Name, Hoehe am Geraet, CSS-Groesse, fett, mono]
 const LF=[['Klein 6×8',8,8,0,1],['Normal 16',16,13,0,0],['Groß 26',26,21,0,0],['7-Segment 48 (Ziffern)',48,44,1,1],['Sans 9',22,13,0,0],['Sans 12',29,17,0,0],['Sans 18',42,25,0,0],['Sans 24',56,33,0,0],['Sans fett 9',22,13,1,0],['Sans fett 12',29,17,1,0],['Sans fett 18',42,25,1,0],['Sans fett 24',56,33,1,0]];
 const LD=[[0,'oben links'],[1,'oben Mitte'],[2,'oben rechts'],[4,'Mitte links'],[5,'Mitte'],[6,'Mitte rechts'],[8,'unten links'],[9,'unten Mitte'],[10,'unten rechts']];
@@ -665,6 +699,7 @@ function lGeom(e){const F1=e.flags&1;switch(e.type){
   case 8:return{x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h),w:Math.abs(e.w)+1,h:Math.abs(e.h)+1};
   case 10:return{x:e.x,y:e.y,w:Math.max(20,e.w),h:Math.max(10,e.h)};
   case 11:return{x:e.x,y:e.y,w:Math.max(8,e.w),h:Math.max(6,e.h)};
+  case 13:return{x:e.x,y:e.y,w:Math.max(6,e.w),h:Math.max(8,e.h)};
   case 12:{const r=stRowFor(e,true),im=r&&lImg(r.file);if(im&&im.complete&&im.naturalWidth)return{x:e.x,y:e.y,w:im.naturalWidth/(r.frames||1),h:im.naturalHeight};return{x:e.x,y:e.y,w:32,h:32}}
   case 9:{const im=lImg(e.text);let w=e.w,h=e.h;if(im&&im.complete&&im.naturalWidth&&(w<=0||h<=0)){w=im.naturalWidth;h=im.naturalHeight}return{x:e.x,y:e.y,w:w>0?w:60,h:h>0?h:40}}}return null}
 function lFxGraphic(k,e){if(!e.fx||e.type<3)return;
@@ -678,6 +713,8 @@ function lFxGraphic(k,e){if(!e.fx||e.type<3)return;
 function lRender(c,L,ed){
   if(!c||!L)return[];if(c.width!==320*SC){c.width=320*SC;c.height=170*SC}
   const k=c.getContext('2d');k.setTransform(SC,0,0,SC,0,0);k.fillStyle=c565(L.bg);k.fillRect(0,0,320,170);k.textBaseline='middle';const boxes=[];
+  if(!ed&&S&&S.rain){const R=S.rain;k.fillStyle='#000';k.fillRect(0,0,320,170);   // Vollbild-Regen wie am Geraet
+    rnRender(k,0,0,320,170,R.sc,{seed:R.seed,spd:R.spd,dens:R.dens,dur:R.dur},Math.round(performance.now()-RNB.base),R.col,R.txt,rnRev('live:'+R.seed,R.txt),R.g);return boxes}
   L.el.forEach((e,i)=>{let b=null;const vis=lVisible(e);if(!vis&&!ed)return;k.globalAlpha=vis?1:.25;lFxGraphic(k,e);
     if(e.type==1){let t=lExpand(e.text);if(!t){if(!ed)return;t=e.text;k.globalAlpha=.35}const fh=lFont(k,e.font,e.size);let col=c565(e.c1);
       if((e.flags&4)&&S&&S.radio&&S.radio.on)col=S.radio.err?'#ffa500':'#00bfff';
@@ -719,6 +756,10 @@ function lRender(c,L,ed){
         k.fillStyle=c565(e.c1);if(fa>0)k.fillRect(x0,e.y+h-fa*h,ww,fa*h);if((e.flags&1)&&fp>0){k.fillStyle=c565(e.c2);k.fillRect(x0,e.y+h-fp*h,ww,1)}}
       b={x:e.x,y:e.y,w:w,h:h}}
     else if(e.type==11){b=wifiDraw(k,e)}
+    else if(e.type==13){const w=Math.max(6,e.w),h=Math.max(8,e.h);
+      if(ed){k.strokeStyle='#3a4048';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,w-1,h-1);k.setLineDash([])}
+      rnRender(k,e.x,e.y,w,h,e.size||1,{seed:(0xC0FFEE+i*7919)>>>0,dens:Math.max(1,Math.min(100,e.c2&255)),spd:Math.max(25,Math.min(400,(e.c2>>8)*5)),dur:0},
+        Date.now()&0x3FFFFFFF,c565(e.c1),e.text,rnRev(c.id+':'+i,e.text),(e.flags&1)?rnBeatGain():1);b={x:e.x,y:e.y,w:w,h:h}}
     else if(e.type==12){const r=stRowFor(e,ed),im=r&&lImg(r.file);if(im&&im.complete&&im.naturalWidth){const fr=r.frames||1,fw=im.naturalWidth/fr,h=im.naturalHeight,n=fr>1?Math.floor(Date.now()*Math.max(1,e.size)/1000)%fr:0;
         k.drawImage(im,n*fw,0,fw,h,e.x,e.y,fw,h);b={x:e.x,y:e.y,w:fw,h:h}}
       else{b={x:e.x,y:e.y,w:32,h:32};if(ed){k.strokeStyle='#7a828a';k.setLineDash([3,3]);k.strokeRect(e.x+.5,e.y+.5,32,32);k.setLineDash([]);lFont(k,0,1);k.fillStyle='#7a828a';k.fillText(e.rows&&e.rows.length?'kein Bild':'Tabelle',e.x+2,e.y+16)}}}
@@ -732,11 +773,11 @@ function lDraw(){
   const c=$('lcv');if(!c||!LY)return;lBoxes=lRender(c,LY,true);const k=c.getContext('2d');
   const sb=lBoxes[lSel];if(sb){k.strokeStyle='#00bfff';k.lineWidth=1/SC*2;k.setLineDash([4/SC*2,3/SC*2]);k.strokeRect(sb.x-1,sb.y-1,sb.w+2,sb.h+2);k.setLineDash([]);
     if(lResizable(LY.el[lSel])){k.fillStyle='#00bfff';k.fillRect(sb.x+sb.w-2,sb.y+sb.h-2,5,5)}}}
-function lResizable(e){return e&&[1,3,4,7,8,9,10,11].includes(e.type)}
+function lResizable(e){return e&&[1,3,4,7,8,9,10,11,13].includes(e.type)}
 function lImg(n){if(!n)return null;if(!lImgCache[n]){const im=new Image();im.onload=()=>lDraw();im.src='/api/img?n='+encodeURIComponent(n);lImgCache[n]=im}return lImgCache[n]}
 // ---- Liste und Eigenschaften ----
 function lList(){const el=$('lelist');el.innerHTML='';LY.el.forEach((e,i)=>{const r=document.createElement('div');r.className='lrow'+(i===lSel?' sel':'');
-  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1||e.type==9||e.type==3?e.text:e.type==12?(STSRC[e.text]||['?'])[0]+' · '+(e.rows||[]).length+' Zeilen':'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
+  r.innerHTML='<span class="bn">'+(i+1)+'</span><span class="lt"><b>'+LT[e.type]+'</b> <small>'+esc(e.type==1||e.type==9||e.type==3||e.type==13?e.text:e.type==12?(STSRC[e.text]||['?'])[0]+' · '+(e.rows||[]).length+' Zeilen':'')+'</small></span><button data-a="up" title="nach hinten">▲</button><button data-a="dn" title="nach vorne">▼</button><button data-a="cp" title="kopieren">⧉</button><button data-a="rm" title="löschen">✕</button>';
   r.onclick=ev=>{const a=ev.target.dataset.a;if(a==='up'&&i>0){[LY.el[i-1],LY.el[i]]=[LY.el[i],LY.el[i-1]];lSel=i-1}else if(a==='dn'&&i<LY.el.length-1){[LY.el[i+1],LY.el[i]]=[LY.el[i],LY.el[i+1]];lSel=i+1}
     else if(a==='cp'){const c=Object.assign({},e,{x:e.x+6,y:e.y+6});LY.el.splice(i+1,0,c);lSel=i+1}else if(a==='rm'){LY.el.splice(i,1);lSel=-1}else lSel=i;lChanged(true)};el.appendChild(r)})}
 function lField(lbl,html){return'<label class="lf"><span>'+lbl+'</span>'+html+'</label>'}
@@ -757,6 +798,8 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==8)h+=lNum('w','Länge X',-320,320)+lNum('h','Länge Y',-170,170)+lNum('size','Stärke',1,12)+lCol('c1','Farbe');
   if(e.type==10){const[nIn,nOut]=mCounts(),opts=[];for(let x=1;x<=nIn;x++)opts.push(['i'+x,'Eingang '+x+chLbl(x-1)]);for(let x=1;x<=nOut;x++)opts.push(['o'+x,'Ausgang '+x+chLbl(nIn+x-1)]);
     h+=lField('Kanal','<select data-p="text">'+opts.map(o=>'<option value="'+o[0]+'"'+(o[0]===(e.text||'i1')?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>')+lNum('w','Breite',20,320)+lNum('h','Höhe',10,170)+lCol('c1','Balken')+lCol('c2','Spitzen')}
+  if(e.type==13)h+=lNum('w','Breite',6,320)+lNum('h','Höhe',8,170)+lSelF('size','Zeichengröße',[[1,'klein'],[2,'mittel'],[3,'groß']])+lCol('c1','Farbe')
+    +lField('Tempo %','<input type="number" data-rn="spd" min="25" max="400" step="5" value="'+((e.c2>>8)*5)+'">')+lField('Dichte %','<input type="number" data-rn="dens" min="1" max="100" value="'+(e.c2&255)+'">');
   if(e.type==11)h+=lNum('w','Breite',8,120)+lNum('h','Höhe',6,100)+lCol('c1','Farbe aktiv')+lCol('c2','Farbe inaktiv');
   if(e.type==9)h+=lField('Bild','<select data-p="text">'+['<option value="">– wählen –</option>'].concat(lImgs.map(m=>'<option'+(m.n===e.text?' selected':'')+'>'+esc(m.n)+'</option>')).join('')+'</select>')+lNum('w','Breite (0 = Original)',0,320)+lNum('h','Höhe (0 = Original)',0,240);
   h+=lSelF('cond','Anzeigen',conds)+'</div>';
@@ -768,9 +811,12 @@ function lProps(){const p=$('lprops');const e=LY.el[lSel];if(!e){p.innerHTML='<d
   if(e.type==7)h+=lFlag(1,'gefüllt');
   if(e.type==11)h+=lFlag(1,'Balken statt Fächer')+lFlag(2,'dBm-Wert daneben')+lFlag(4,'Farbe nach Stärke (grün / gelb / rot)');
   if(e.type==12)h+=stProps(e);
+  if(e.type==13)h+=lField('Text (optional)','<input type="text" data-p="text" maxlength="47" value="'+esc(e.text)+'" style="width:100%">')+lFlag(1,'musikgesteuert (Helligkeit folgt dem Pegel)')+'<div class="hint">Der Text erscheint in der Mitte, sobald der Regen die Spalten durchlaufen hat. Für Vollbild, Bildschirmschoner und den Start auf allen Geräten: Karte „Matrix-Regen“.</div>';
   if(e.type==10)h+=lFlag(1,'Spitzen anzeigen')+'<div class="hint">Die DSPi misst das Spektrum nur, solange ein Spektrum-Element angezeigt wird. Alle Spektren eines Layouts sollten an Eingängen oder alle an Ausgängen liegen.</div>';
   p.innerHTML=h;
   if(e.type==12)stBind(p,e);
+  p.querySelectorAll('[data-rn]').forEach(inp=>inp.oninput=inp.onchange=()=>{const sp=+p.querySelector('[data-rn="spd"]').value||100,de=+p.querySelector('[data-rn="dens"]').value||60;
+    e.c2=(Math.max(5,Math.min(80,Math.round(sp/5)))<<8)|Math.max(1,Math.min(100,de));lChanged()});
   p.querySelectorAll('[data-p]').forEach(inp=>{const k=inp.dataset.p;inp.oninput=inp.onchange=()=>{let v=inp.value;
     if(inp.type==='color')v=h565(v);else if(k!=='text')v=parseInt(v)||0;e[k]=v;if(k==='text'&&e.type==9){e.w=0;e.h=0}
     if(k==='text')lList();lChanged()}});  // Eigenschaften nicht neu aufbauen, sonst verliert das Textfeld den Cursor
@@ -802,7 +848,7 @@ function lImgList(){return fetch('/api/imgs').then(r=>r.json()).then(j=>{lImgs=j
   lImgs.forEach(m=>{const b=document.createElement('span');b.className='limg';b.innerHTML='<img src="/api/img?n='+encodeURIComponent(m.n)+'"><small>'+esc(m.n)+'<br>'+m.w+'×'+m.h+'</small><button data-a="use" title="als Element einfügen">+</button><button data-a="rm" title="löschen">✕</button>';
     b.onclick=ev=>{const a=ev.target.dataset.a;if(a==='use'){LY.el.push({type:9,x:0,y:0,w:0,h:0,font:0,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:m.n,fx:0,fxs:1,fxc:0,rows:[]});lSel=LY.el.length-1;lChanged(true)}
       else if(a==='rm'&&confirm('Bild '+m.n+' löschen?'))fetch('/api/imgdel',{method:'POST',body:new URLSearchParams({n:m.n})}).then(()=>{delete lImgCache[m.n];lImgList()})};el.appendChild(b)});if(lSel>=0)lProps()}).catch(()=>{})}
-const LNEW={11:{w:22,h:16,c1:0xFFFF,c2:0x4208,flags:0},12:{w:0,h:0,font:0,size:4,text:'wifi'},10:{w:120,h:40,c1:0x05FF,c2:0xFFFF,flags:1,text:'i1'},1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
+const LNEW={13:{w:120,h:60,size:1,c1:0x07E8,c2:(20<<8)|60,text:'',flags:0},11:{w:22,h:16,c1:0xFFFF,c2:0x4208,flags:0},12:{w:0,h:0,font:0,size:4,text:'wifi'},10:{w:120,h:40,c1:0x05FF,c2:0xFFFF,flags:1,text:'i1'},1:{w:0,h:0,font:1,size:1,datum:0,c1:0xFFFF,c2:0x18E3,text:'Text'},2:{font:3,size:1,datum:5,c1:0xFFFF,c2:0xF800,flags:1},3:{w:90,h:60,c1:0x05FF,flags:1},4:{w:300,h:12,c1:0x05FF,c2:0x4208,flags:3},
   5:{size:4,c1:0x05FF,c2:0xD69A},6:{size:10,c1:0x05FF,c2:0x4208},7:{w:120,h:50,size:6,c1:0x18E3,flags:1},8:{w:300,h:0,size:1,c1:0x4208},9:{w:0,h:0,text:''}};
 $('ladd').onclick=()=>{if(!LY)return;const t=+$('laddtype').value;LY.el.push(Object.assign({type:t,x:20,y:20,w:0,h:0,font:1,size:1,datum:0,cond:0,flags:0,c1:0xFFFF,c2:0,text:'',fx:0,fxs:1,fxc:0,rows:[]},JSON.parse(JSON.stringify(LNEW[t]||{}))));lSel=LY.el.length-1;lChanged(true)};
 $('lbg').oninput=()=>{if(!LY)return;LY.bg=h565($('lbg').value);lChanged()};
@@ -823,7 +869,7 @@ async function lPack(list){const imgs={},miss=[];for(const L of list.map(x=>lPar
   return{obj:{format:'dspi-layout',v:1,fw:C&&C.status&&C.status.bt||'',date:new Date().toISOString(),layouts:list,images:imgs},miss}}
 $('lexp').onclick=async()=>{if(!LY)return;lMsg('Exportiere …');LY.name=$('lname').value||LY.name;
   const p=await lPack([{name:LY.name,slot:null,text:lSer(LY)}]);lDownload(p.obj,LY.name||'Layout');lMsg('Exportiert'+(p.miss.length?' – fehlende Bilder: '+p.miss.join(', '):'')+'.',p.miss.length>0)};
-$('lbak').onclick=async()=>{const sl=(C&&C.layout&&C.layout.slots||[]).filter(x=>x.used&&x.n>=1);   // Platz 0 = festes Standardlayoutif(!sl.length){lMsg('Keine gespeicherten Layouts.',1);return}lMsg('Sichere '+sl.length+' Layouts …');
+$('lbak').onclick=async()=>{const sl=(C&&C.layout&&C.layout.slots||[]).filter(x=>x.used&&x.n>=1);   /* Platz 0 = festes Standardlayout */if(!sl.length){lMsg('Keine gespeicherten Layouts.',1);return}lMsg('Sichere '+sl.length+' Layouts …');
   const list=[];for(const x of sl){const t=await fetch('/api/layout?slot='+x.n).then(r=>r.text());list.push({name:x.name||('Layout '+x.n),slot:x.n,text:t})}
   const p=await lPack(list);lDownload(p.obj,'DSPi-Layouts '+new Date().toISOString().slice(0,10));lMsg(list.length+' Layouts gesichert'+(p.miss.length?' – fehlende Bilder: '+p.miss.join(', '):'')+'.',p.miss.length>0)};
 $('limp').onclick=()=>$('limpf').click();
@@ -1017,12 +1063,78 @@ $('irlearn').onclick=()=>{if(!IR)return;if(IR.slot<0){$('irmsg').textContent='Er
       else if(j.state===3||j.state===0){clearInterval(irPoll);$('irmsg').textContent='Keine Taste erkannt (Zeit abgelaufen).'}}).catch(()=>{}),300)})};
 $('ircard').addEventListener('toggle',()=>{if($('ircard').open)irLoad()});
 
+// ---- Matrix-Regen: gleiche Rechenvorschrift wie am Geraet (MatrixRain.h, docs/matrix-sync.md) ----
+const RNGS='1f10140c04040210080c0a080808041f1110080402001f0404041f00081f080c0a0908041f1414121209041f041f0404041e121108040201021e0908080402001f1010101f000a1f0a0a08040200031013100807001f1008040a11021f120a02021c1e121508040201001515100804020e001f0404040204041f04040201001f100a040a01000a0a1211110001011f0101011e041f0415150404000e041f04041c0e001f1008040211111110080402000112100804030e11131519110e040c040404040e0e11010204081f1f02040201110e02060a121f02021f101e0101110e1f0102040808080e11110e11110e0e11110f01020c1f01020408101f00001f001f00000004150e150400';
+const RNG=[];for(let i=0;i<RNGS.length;i+=14){const g=[];for(let r=0;r<7;r++)g.push(parseInt(RNGS.substr(i+r*2,2),16));RNG.push(g)}
+const rnMix=x=>{x>>>=0;x^=x>>>16;x=Math.imul(x,0x7feb352d);x^=x>>>15;x=Math.imul(x,0x846ca68b);x^=x>>>16;return x>>>0};
+const rnHash=(s,c,n,j)=>{let h=rnMix((s^0x9E3779B9)>>>0);h=rnMix(h^c);h=rnMix(h^n);return rnMix(h^j)};
+function rnTmax(p,H){const vm=Math.max(1,Math.floor(600*p.spd/100));return Math.floor((H+16)*100000/vm)}
+function rnDrops(p,c,H,t,f){if(t<0)return;let n0=Math.trunc((t-rnTmax(p,H))/400);if(n0<0)n0=0;const n1=Math.floor(t/400);
+  for(let n=n0;n<=n1;n++){if(rnHash(p.seed,c,n,0)%100>=p.dens)continue;const s=n*400+rnHash(p.seed,c,n,1)%400;if(p.dur&&s>=p.dur)continue;if(t<s)continue;
+    const v=Math.floor((600+rnHash(p.seed,c,n,2)%1000)*p.spd/100),L=4+rnHash(p.seed,c,n,3)%12,y=Math.floor((t-s)*v/100000);if(y-L>=H)continue;f(y,L)}}
+const rnRevs={};function rnRev(key,txt){let r=rnRevs[key];if(!r||r.t!==txt){r=rnRevs[key]={t:txt,s:new Set()}}return r.s}
+let RNB={seed:-1,base:0};
+function rnSync(s){const R=s&&s.rain;if(!R){RNB.seed=-1;return}const b=performance.now()-R.t;if(RNB.seed!==R.seed||Math.abs(b-RNB.base)>150){RNB.seed=R.seed;RNB.base=b}}
+function rnBeatGain(){const a=S&&S.ch&&S.ch[0],b=S&&S.ch&&S.ch[1];if(!a)return 1;const db=Math.max(a[0],b?b[0]:-48);return .4+.6*Math.max(0,Math.min(1,(db+48)/48))}
+function rnRgb(h){return[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]}
+function rnCss(c,f){return'rgb('+c.map(v=>Math.round(v*f)).join(',')+')'}
+function rnRender(k,x0,y0,w,h,s,p,t,col,txt,rev,gain){
+  s=Math.max(1,Math.min(3,s|0));const cw=5*s+1,ch=7*s+1;let W=Math.floor(w/cw);const H=Math.floor(h/ch);if(W<1||H<1)return;W=Math.min(W,64);
+  const ox=x0+Math.floor((w-W*cw)/2)+1,oy=y0+Math.floor((h-H*ch)/2)+1;gain=Math.max(0,Math.min(1,gain==null?1:gain));
+  const cc=rnRgb(col||'#00ff41'),hd=cc.map(v=>v+(255-v)*.7),tc=cc.map(v=>v+(255-v)*.45);
+  txt=(txt||'').replace(/[^\x20-\x7e]/g,'?');const tl=Math.min(txt.length,W),trow=Math.floor(H/2),tc0=Math.floor((W-tl)/2);
+  const glyph=(x,y,g,css)=>{const b=RNG[g%RNG.length];k.fillStyle=css;for(let r=0;r<7;r++){const row=b[r];let q=0;while(q<5){if(!(row&(16>>q))){q++;continue}const q0=q;while(q<5&&(row&(16>>q)))q++;k.fillRect(x+q0*s,y+r*s,(q-q0)*s,s)}}};
+  k.save();k.beginPath();k.rect(x0,y0,w,h);k.clip();
+  for(let c=0;c<W;c++)rnDrops(p,c,H,t,(y,L)=>{for(let q=L-1;q>=0;q--){const row=y-q;if(row<0||row>=H)continue;let g,css;
+      if(q===0){g=rnHash((p.seed^0x5BD1E995)>>>0,c,row,Math.floor(t/70)>>>0)%RNG.length;css=rnCss(hd,gain)}
+      else{const ph=rnMix((Math.imul(c,7919)+Math.imul(row,104729)+p.seed)>>>0),per=300+ph%900;g=rnMix((ph^Math.floor((t+ph%per)/per))>>>0)%RNG.length;const f=1-q/L;css=rnCss(cc,(.1+.9*f*f)*gain)}
+      glyph(ox+c*cw,oy+row*ch,g,css)}
+    if(rev&&tl&&c>=tc0&&c<tc0+tl&&y>=trow)rev.add(c)});
+  if(tl&&rev){k.font='700 '+(8*s)+'px ui-monospace,Menlo,Consolas,monospace';k.textBaseline='top';
+    for(let i=0;i<tl;i++){const c=tc0+i;if(!rev.has(c))continue;const x=ox+c*cw,y=oy+trow*ch;k.fillStyle='#000';k.fillRect(x-1,y-1,cw,ch);k.fillStyle=rnCss(tc,gain);k.fillText(txt[i],x,y)}
+    k.textBaseline='middle'}
+  k.restore()}
+// ---- Karten „Matrix-Regen“ (Bedienung und Einstellungen) ----
+let RN=null,rnPoll=0;
+function rnLoad(){return fetch('/api/rain',{cache:'no-store'}).then(r=>r.json()).then(j=>{RN=j;rnUi()}).catch(()=>{})}
+function rnUi(){if(!RN)return;const r=RN.run,c=RN.cfg;
+  let t='aus';if(r.on){t='läuft '+(r.shared?'auf allen Geräten':'nur hier');if(r.src)t+=' · gestartet von '+r.src;if(r.saver)t+=' · Bildschirmschoner';
+    t+=r.dur?' · noch '+Math.max(0,r.dur-Math.floor(Math.max(0,r.t)/1000))+' s':' · bis Stopp';if(!r.shown)t+=' · Display zeigt gerade Menü oder EQ'}
+  $('rnstate').textContent=t;$('rnstop').disabled=!r.on;
+  $('rnall').disabled=!c.sync||!RN.udp;$('rnall').title=!c.sync?'Synchronisieren ist ausgeschaltet (Einstellungen)':!RN.udp?'UDP nicht bereit – WLAN verbunden?':'';
+  const rows=[['Synchron',c.sync?(RN.udp?(c.bcast?'Broadcast':'Multicast')+' · Port 7701':'wartet auf WLAN'):'aus'],['Uhrzeit',RN.time?'NTP ok':'fehlt – Start nur annähernd gleichzeitig']];
+  const ps=RN.peers||[];if(c.sync)rows.push(['Andere Geräte',ps.length?ps.length:'noch keine gemeldet']);
+  $('rnpeers').innerHTML=kv(rows)+ps.map(x=>'<span>'+esc(x.src||'?')+'</span><span>'+esc([x.kind,x.grp?'Gruppe '+x.grp:'',x.ip,x.ver?'v'+x.ver:''].filter(Boolean).join(' · '))+'</span>').join('');
+  rnSavHint()}
+function rnSavHint(){if(!RN)return;const sv=+$('rnsaver').value,m=RN.saverMin[+$('rnsavm').value]||0,sb=RN.standbyMin;let h='';
+  if(sv){h=sb?(m>=sb?'Achtung: Standby kommt schon nach '+sb+' min – der Bildschirmschoner würde nie erscheinen.':'Läuft bis zur nächsten Bedienung, spätestens bis zum Standby nach '+sb+' min.'):'Läuft bis zur nächsten Bedienung (Standby ist aus).';
+    if(sv==2)h+=' Die anderen Geräte hören dann mit auf.'}
+  $('rnsavhint').textContent=h;$('rnsavhint').style.display=h?'':'none'}
+function rnCfgFill(){if(!RN)return;const c=RN.cfg;$('rndur').value=c.dur;$('rncol').value=c.col.toLowerCase();$('rnspd').value=c.spd;$('rndens').value=c.dens;$('rntxt').value=c.txt;
+  $('rnscale').value=String(c.scale);$('rnbeat').checked=c.beat;$('rnsaver').value=String(c.saver);
+  $('rnsavm').innerHTML=RN.saverMin.map((m,i)=>'<option value="'+i+'">'+m+' min</option>').join('');$('rnsavm').value=String(c.saverIdx);
+  $('rnsync').checked=c.sync;$('rnbc').checked=c.bcast;$('rnnet').value=c.net;$('rngrp').value=c.grp;rnRng();rnSavHint()}
+function rnRng(){$('rnspdv').textContent=$('rnspd').value+' %';$('rndensv').textContent=$('rndens').value+' %'}
+function rnPost(o,msg){return fetch('/api/rain',{method:'POST',body:new URLSearchParams(o)}).then(r=>r.text().then(t=>{$(msg).style.color=r.ok?'':'var(--red)';$(msg).textContent=r.ok?'':t;return r.ok}))}
+function rnTick(){clearTimeout(rnPoll);if(!$('raincard').open&&!$('rncfgcard').open)return;rnLoad().finally(()=>{rnPoll=setTimeout(rnTick,document.hidden?5000:1500)})}
+$('rnall').onclick=()=>rnPost({action:'start',scope:'all'},'rnmsg').then(rnLoad);
+$('rnloc').onclick=()=>rnPost({action:'start',scope:'local'},'rnmsg').then(rnLoad);
+$('rnstop').onclick=()=>rnPost({action:'stop'},'rnmsg').then(()=>setTimeout(rnLoad,1200));
+$('rnspd').oninput=$('rndens').oninput=rnRng;$('rnsaver').onchange=$('rnsavm').onchange=rnSavHint;
+$('rntxt').oninput=()=>{const v=$('rntxt').value,c=v.replace(/[^\x20-\x7e]/g,'');if(c!==v)$('rntxt').value=c};
+$('rnsave').onclick=()=>rnPost({action:'cfg',dur:$('rndur').value,col:$('rncol').value,spd:$('rnspd').value,dens:$('rndens').value,txt:$('rntxt').value,scale:$('rnscale').value,
+  beat:$('rnbeat').checked?1:0,saver:$('rnsaver').value,saverIdx:$('rnsavm').value,sync:$('rnsync').checked?1:0,bcast:$('rnbc').checked?1:0,net:$('rnnet').value,grp:$('rngrp').value},'rncfgmsg')
+  .then(ok=>{if(ok){$('rncfgmsg').textContent='Gespeichert.';rnLoad()}});
+$('raincard').addEventListener('toggle',rnTick);
+$('rncfgcard').addEventListener('toggle',()=>{if($('rncfgcard').open)rnLoad().then(rnCfgFill);rnTick()});
+
 // ---- Live-Abbild des Displays (Bedienungsseite) ----
 let LIVE=null,liveKey='',dLast=0;
 function liveCheck(c){const L=c.layout,k=L.active+'|'+JSON.stringify(L.slots);if(k===liveKey)return;liveKey=k;
   fetch('/api/layout?slot='+L.active).then(r=>r.text()).then(t=>{LIVE=lParse(t)}).catch(()=>{liveKey=''})}
 function dLoop(t){requestAnimationFrame(dLoop);if(document.hidden||t-dLast<33)return;dLast=t;mvUpdate();
-  if(LIVE&&$('tab-bedienung').classList.contains('on'))lRender($('dcv'),LIVE,false)}
+  if(LIVE&&$('tab-bedienung').classList.contains('on'))lRender($('dcv'),LIVE,false);
+  if(LY&&$('laycard').open&&$('tab-designer').classList.contains('on')&&LY.el.some(e=>e.type==13))lDraw()}
 requestAnimationFrame(dLoop);
 function curVol(){return S?+S.vol:0}
 function setVol(v){if(!S)return;const mn=Math.max(S.min,-60),mx=S.max;v=Math.round(Math.max(mn,Math.min(mx,v))*2)/2;if(v===S.vol)return;

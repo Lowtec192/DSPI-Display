@@ -96,6 +96,7 @@ Für Entwickler: Der Workflow `.github/workflows/firmware.yml` baut bei jedem Pu
 - **Clip-Anzeige je Kanal** (roter Rahmen am Pegelbalken, im Verlauf mit Kanalnamen), **Preamp je Eingang**, **Namen** von Gerät, Eingängen und Kanälen aus der DSPi
 - **Routing-Matrix** im Webinterface (Reiter Equalizer): Eingangskanäle × Ausgänge mit Namen, Anzeige und Umschalter der aktiven Quelle (USB/S/PDIF/I2S speisen dieselben Eingangskanäle), Klick = an/aus, Rechtsklick/lange drücken = Pegel und Phase, Pegel über 0 dB rot; „Gespeichertes Preset laden“ macht alles rückgängig
 - Designer-Elemente **WLAN-Symbol** (Fächer oder Balken, weich animiert, Lauflicht beim Verbinden, „AP“ im Hotspot, rotes ✕ ohne Verbindung, optional dBm und Farbe nach Stärke) und **Zustandsbild**: eigene PNGs je Zustand (WLAN, Radio, Mute, Eingang, Preset, Clip) oder per Schwellwerttabelle für Zahlenwerte (WLAN-Signal, Lautstärke, Pegel, CPU, Temperatur, Puffer, Limiter) mit Hysterese; Bildstreifen werden als Animation abgespielt
+- **Matrix-Regen** („digitaler Regen“ wie im Film): als Vollbild per Webinterface oder MQTT, als Bildschirmschoner (nur hier oder für alle Geräte) und als Designer-Element; Farbe, Tempo, Dichte, optional ein Text, der im Regen erscheint, und musikgesteuerte Helligkeit. Läuft synchron mit den anderen Geräten im Netz (Wandpanel, Statusdisplays) über das gemeinsame UDP-Protokoll [docs/matrix-sync.md](docs/matrix-sync.md); zum Testen am PC gibt es `tools/matrix_sync.py` (`listen`, `start`, `stop`, `check`)
 - **IR-Fernbedienung** über die DSPi: Empfänger (TSOP4838/VS1838B) an einem freien GPIO des RP2350-Zero, Tasten im Webinterface anlernen (Einstellungen → Fernbedienung); funktioniert auch ohne Bedienteil
 - **Verlauf** (Einstellungen): Speicher, WLAN, Radio-Puffer, DSPi-CPU/Temperatur/USB-Puffer und Clips über 24 h bzw. 7 Tage, dazu der Grund des letzten Neustarts
 - **MQTT** (z. B. ioBroker), Startanimation
@@ -111,6 +112,7 @@ Status unter `dspi/<name>`, Befehle an `dspi/set/<befehl>`:
 |---|---|
 | `volume` | dB, z. B. `-25` |
 | `mute`, `night`, `loudness`, `leveller`, `crossfeed`, `bypass`, `radio` | `true` / `false` / `toggle` |
+| `matrix` | `true` = Matrix-Regen auf allen Geräten starten, `false` = stoppen |
 | `preset` | 1–10 |
 | `input` | 0 USB, 1 S/PDIF, 2 I2S |
 | `station` | Sendernummer ab 1 |

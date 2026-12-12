@@ -95,3 +95,33 @@ struct Json {
 };
 
 
+
+// ---- Matrix-Regen (MatrixRegen.ino, Protokoll docs/matrix-sync.md) ----
+#include "MatrixRain.h"
+struct MxCfg {               // im Flash gespeichert
+  bool sync = true;          // mit anderen Geraeten (UDP)
+  bool bcast = false;        // Broadcast statt Multicast
+  char net[17] = "";         // Netzname, leer = keiner
+  char grp[17] = "";         // eigene Gruppe, leer = nur "*"
+  uint16_t dur = 60;         // s, 0 = endlos
+  uint16_t spd = 100;        // %
+  uint8_t dens = 40;         // %
+  uint32_t col = 0x00FF41;   // RGB
+  char txt[33] = "";
+  uint8_t saver = 0;         // Bildschirmschoner: 0 aus, 1 nur hier, 2 fuer alle
+  uint8_t saverIdx = 2;      // Index in MX_SAVER_MIN
+  bool beat = true;          // musikgesteuert (und Takt an andere senden)
+  uint8_t scale = 2;         // Zeichengroesse 1..3
+};
+struct MxSession {
+  bool on = false, shared = false, mine = false, saver = false;
+  bool fading = false, wasStandby = false;
+  char id[9] = "", src[24] = "", txt[33] = "";
+  mx::Params p;
+  uint32_t t0ms = 0;         // millis() zur Startzeit t0
+  uint32_t fadeT0 = 0, fadeMs = 0;
+  uint32_t colRgb = 0x00FF41;
+  uint16_t col565 = 0x07E8;
+  uint64_t reveal = 0;       // Spalten, in denen der Text schon aufgedeckt ist
+};
+struct MxPeer { char src[24]; char kind[16]; char grp[17]; char ver[12]; uint32_t ip; uint32_t seen; };

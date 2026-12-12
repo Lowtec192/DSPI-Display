@@ -152,6 +152,8 @@ oupd::Updater fwUpd;            // Online-Update von den GitHub-Releases
 // Web-Oberflaeche: optionales Hintergrundbild (laedt der Browser von picsum.photos)
 struct UiCfg { bool bg = false, gray = false; uint16_t change = 60; uint8_t blur = 2, trans = 30; char pin[24] = ""; } uicfg;
 volatile uint16_t wifiReason = 0;   // letzter Trennungsgrund vom WLAN-Treiber
+MxCfg mxcfg;                        // Matrix-Regen (MatrixRegen.ino)
+MxSession mxs;
 
 // Uebersetzt die haeufigsten Trennungsgruende in Klartext fuer die Statusseite.
 const char* wifiReasonText(uint16_t r) {
@@ -1348,7 +1350,7 @@ static const char* const CMD_KEYS[] = {
   "volume", "vol", "mute", "preset", "night", "sleep", "loudness", "leveller", "loudint", "crossfeed",
   "bypass", "preamp", "input", "outmute", "outgain", "outdelay", "tone", "tonesig", "tonefreq",
   "tonelevel", "tonechan", "savepreset", "bright", "standby", "standbybright", "nightlimit",
-  "radio", "station", "radiostep", "radioauto", "radiogain", "layout"};
+  "radio", "station", "radiostep", "radioauto", "radiogain", "layout", "matrix"};
 
 // Eingaben pruefen, bevor sie an die DSPi gehen. ioBroker schickt z. B. "NaN" fuer
 // leere Zahlen-Objekte; atof("NaN") waere NaN und wuerde die Lautstaerke zerschiessen.
@@ -1363,7 +1365,7 @@ bool isBoolVal(const char* v) {
   return false;
 }
 bool validCommand(const char* key, const char* val) {
-  static const char* const boolKeys[] = {"mute", "night", "loudness", "leveller", "crossfeed", "bypass", "tone", "radio", "radioauto"};
+  static const char* const boolKeys[] = {"mute", "night", "loudness", "leveller", "crossfeed", "bypass", "tone", "radio", "radioauto", "matrix"};
   static const char* const outKeys[]  = {"outmute", "outgain", "outdelay"};
   for (const char* k : boolKeys) if (!strcmp(key, k)) return isBoolVal(val);
   for (const char* k : outKeys) if (!strcmp(key, k)) {
@@ -1387,6 +1389,11 @@ bool handleCommand(const char* key, const char* val) {
   if (!strcmp(key, "radioauto"))      { radioP.setAutoInput(parseBool(val, radioP.autoIn())); return true; }
   if (!strcmp(key, "radiogain"))      { radioP.setGainDb(atof(val)); return true; }
   if (!strcmp(key, "layout"))         { int n = atoi(val); if (n < 0 || n > lay::SLOTS || !layUsed[n]) return false; layActivate(n); return true; }
+  if (!strcmp(key, "matrix")) {      // Matrix-Regen: an = fuer alle Geraete (wenn Sync an), aus = Stopp
+    if (parseBool(val, mxs.on)) { if (!mxs.on || mxs.fading) mxStart(true, mxcfg.dur, false); }
+    else mxStopUser();
+    return true;
+  }
   if (!st.online) return false;
   uint8_t o; const char* rest;
   // ---- Bedienung ----
@@ -1486,6 +1493,7 @@ void sendState() {
   { uint32_t cm = 0, now = millis(); for (int c = 0; c < MAX_CH; c++) if (chClipped(c, now)) cm |= 1u << c; j.add("],\"clipCh\":%lu,", (unsigned long)cm); }
   jsonRta(j);
   jsonStates(j);
+  jsonRain(j);
   j.add("\"wifi\":{\"st\":%d,\"rssi\":%d},\"mxGen\":%lu,", wifiState(), WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0, (unsigned long)matrixGen);
   j.str("dev", devName);
   j.add("\"meters\":[");
@@ -1985,6 +1993,7 @@ void setupWeb() {
   web.on("/api/online", HTTP_GET, []() { markWeb(); sendOnline(); });
   web.on("/api/history", HTTP_GET, []() { markWeb(); sendHistory(); });
   setupWebExtras();
+  mxSetupWeb();
   web.on("/api/online", HTTP_POST, []() {
     markWeb();
     String a = web.arg("action");
@@ -2084,7 +2093,7 @@ void mqttPublish(const char* sub, const char* val) {
 
 struct MqttCache {
   float vol = NAN;
-  int mute = -1, preset = -1, night = -1, sleep = -1, loud = -1, lev = -1, online = -1, clip = -1;
+  int mute = -1, preset = -1, night = -1, sleep = -1, loud = -1, lev = -1, online = -1, clip = -1, matrix = -1;
   char src[40] = "\x01";
   char pname[33] = "\x01";
   int radio = -1;
@@ -2110,6 +2119,7 @@ void mqttPublishState(bool force) {
   pubBool("loudness", mqc.loud, st.loudness);
   pubBool("leveller", mqc.lev, st.leveller);
   pubBool("clip", mqc.clip, (int32_t)(clipUntil - millis()) > 0);
+  pubBool("matrix", mqc.matrix, mxs.on && !mxs.fading);
   if (mqc.preset != st.preset + 1) {
     snprintf(v, sizeof v, "%d", st.preset + 1); mqttPublish("preset", v); mqc.preset = st.preset + 1;
   }
@@ -2230,6 +2240,7 @@ void netLoop(uint32_t now) {
   ArduinoOTA.handle();
   web.handleClient();
   mqttLoop(now);
+  mxNetLoop(now);
   { struct tm t; fwUpd.loop(now, true, timeValid(&t)); }
   if (fwUpd.pendingVer.length() && !otaActive) runOnlineUpdate();
 }
@@ -2703,6 +2714,7 @@ void layRefreshNames() {
 
 void layActivate(int slot) {
   static lay::Layout tmp;   // statisch: 2 KB nicht auf den Stack
+  mxResetElements();
   if (slot < 0 || slot > lay::SLOTS) slot = 0;
   if (slot && (!fatOk || !lay::load(FFat, slot, tmp))) slot = 0;
   if (!slot) lay::defaults(tmp);
@@ -2965,6 +2977,7 @@ bool elBox(const lay::El& e, int& x, int& y, int& w, int& h) {
     case lay::T_VOLBAR: case lay::T_RECT: x = e.x; y = e.y; w = e.w; h = e.h; return true;
     case lay::T_SPECTRUM: x = e.x; y = e.y; w = max(20, (int)e.w); h = max(10, (int)e.h); return true;
     case lay::T_WIFI: x = e.x; y = e.y; w = max(8, (int)e.w); h = max(6, (int)e.h); return true;
+    case lay::T_MATRIX: x = e.x; y = e.y; w = e.w; h = e.h; return e.w > 0 && e.h > 0;
     case lay::T_STATE: return stateBox(layCurrent(), e, x, y, w, h);
     case lay::T_DOTS: { int r = max(1, (int)e.size); x = e.x - r; y = e.y - r; w = 27 * r + 2 * r + 1; h = 2 * r + 1; return true; }
     case lay::T_RADIOICON: { int sz = max(4, (int)e.size); x = e.x; y = e.y - sz / 2; w = sz; h = sz; return true; }
@@ -3055,6 +3068,7 @@ void drawLayout(const lay::Layout& L, int from = 0, int to = -1) {
       case lay::T_SPECTRUM: drawSpectrum(e); break;
       case lay::T_WIFI: drawWifi(e); break;
       case lay::T_STATE: drawStateImg(L, i, e); break;
+      case lay::T_MATRIX: drawMatrixEl(i, e); break;
       default: break;
     }
   }
@@ -3216,6 +3230,7 @@ void drawMenu() {
 
 void drawUi() {
   if (otaActive) return;
+  if (mxShown()) { drawMatrixScreen(); return; }
   if (standby) {
     if (cfg.standbyBright) drawStandby();
     return;
@@ -3304,6 +3319,7 @@ void setup() {
   prefs.begin("dspi-bt", false);
   loadSettings();
   loadUiCfg();
+  mxLoad();
   fwUpd.load();
   readResetReason();
   histAlloc(histDay, 1440, 60); histAlloc(histWeek, 1008, 600);
@@ -3348,6 +3364,9 @@ void loop() {
     limPoll(now);
     rtaService(now, layCurrent(), screen == SCR_MAIN && !standby);
   }
+  // Matrix-Regen: Ablauf, und im Vollbild uebernimmt er Anzeige und Tasten (MatrixRegen.ino)
+  mxTick(now);
+  if (mxs.on && screen == SCR_MAIN && mxService(now)) return;
   static bool previewWas = false;
   bool previewNow = (int32_t)(layPreviewUntil - millis()) > 0;
   if (previewNow != previewWas) { previewWas = previewNow; dirty = true; }
@@ -3448,6 +3467,8 @@ void loop() {
   // mit Benachrichtigungen meldet die DSPi Aenderungen selbst - dann nur noch selten nachfragen
   if (isnan(volTarget) && now - lastState > (notifyOn ? 3000 : STATE_POLL_MS)) { lastState = now; pollState(); }
   if (now - lastSource > SOURCE_POLL_MS) { lastSource = now; pollSource(); }
+  mxSaverCheck(now);
+  if (mxs.on) return;
   if (idle) enterStandby();
   static uint32_t lastMarquee = 0;
   if (radioP.on() && now - lastMarquee > 40) { lastMarquee = now; dirty = true; }

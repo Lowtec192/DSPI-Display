@@ -30,6 +30,8 @@ enum Type : uint8_t {
   T_WIFI,          // WLAN-Symbol: w/h Groesse, c1 aktiv, c2 inaktiv; F1 Balken statt Faecher, F2 dBm, F3 Farbe nach Staerke
   T_STATE,         // Zustandsbild: text = Quelle (wifi, radio, mute, input, preset, clip, rssi, vol, lvl, cpu, temp, rbuf, lim),
                    // Tabelle in R-Zeilen (ab Wert -> Bild), font = Hysterese, size = Bilder/s bei Bildstreifen
+  T_MATRIX,        // Matrix-Regen im Rahmen w x h: size = Zeichengroesse 1..3, c1 Farbe, c2 = (Tempo/5) << 8 | Dichte,
+                   // text = Text, der im Regen erscheint, F1 musikgesteuert
   T_MAX
 };
 enum Cond : uint8_t { C_ALWAYS, C_RADIO_ON, C_RADIO_OFF, C_COUNT };
